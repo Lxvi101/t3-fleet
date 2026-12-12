@@ -6,14 +6,14 @@ See which agents are running, which threads need attention and which machines ha
 
 ## Install on macOS
 
-This branch contains the **custom frontend**. The [standalone app on main](https://github.com/Lxvi101/t3-fleet/tree/main) has a different installer. You only need this branch for the canvas.
+The default branch now ships the **T3 Code custom frontend**. The [legacy standalone dashboard](https://github.com/Lxvi101/t3-fleet/tree/legacy) has its own installer and update instructions. Keep existing standalone installations in a separate directory.
 
 You need Git and a signed copy of **T3 Code (Beta)** with **View → Use Custom Frontend…**. Tested with version **0.1.16** on macOS. Remote hosts can run other operating systems. The build uses the app’s bundled runtime, so there is no separate Node, Bun, server or MCP setup.
 
-1. Clone the frontend branch into a directory you can keep.
+1. Clone the repository into a directory you can keep.
 
    ```sh
-   git clone --single-branch --branch custom-frontend https://github.com/Lxvi101/t3-fleet.git "$HOME/.t3/frontend-src/fleet"
+   git clone --single-branch https://github.com/Lxvi101/t3-fleet.git "$HOME/.t3/frontend-src/fleet"
    cd "$HOME/.t3/frontend-src/fleet"
    ```
 
@@ -27,6 +27,17 @@ You need Git and a signed copy of **T3 Code (Beta)** with **View → Use Custom 
 4. Open **Fleet** at the bottom of the sidebar. Optionally run `./install-updater.sh` from the checkout to rebuild automatically when the desktop app changes.
 
 The build verifies the signed app, runs tests, and copies the installed web client into a local build directory. It leaves the signed application intact. The repository contains Fleet’s customization code. Share the branch link, keeping the generated client and your T3 profile local.
+
+## Already using the custom-frontend branch?
+
+To follow future releases, switch your existing Fleet Canvas checkout to `main` once. These commands also work for the original single-branch clone. Commit any local edits first. The desktop stores your canvas separately.
+
+```sh
+cd "$HOME/.t3/frontend-src/fleet"
+git remote set-branches origin main
+git fetch origin
+git switch --track origin/main
+```
 
 ## Update or remove
 
