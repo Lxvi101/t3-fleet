@@ -12,7 +12,24 @@ const rows=names.map((title,i)=>({id:String(i),title,source:{latestVisibleMessag
 window.notify=new Set();
 hosts.push({environmentId:'C',environmentLabel:'Idle server',connectionState:'connected'});
 const load=window.load={_tag:'Success',timestamp:Date.now(),value:{cpuCount:10,cpuUtilization:0.36,totalMemoryBytes:16*2**30,availableMemoryBytes:7*2**30}};
-install({store:{get:a=>a,subscribe:(a,fn)=>{const listener=()=>fn();notify.add(listener);return ()=>notify.delete(listener)}},projects:{projectsAtom:[{environmentId:'A',id:0,title:'T3 Code',workspaceRoot:'/example'}]},machines:{environmentsAtom:hosts},threads:{visibleThreadShellsAtom:rows},config:{liveHostResources:()=>load,configValueAtom:()=>({providers:[{instanceId:'Codex',usageLimits:{windows:[{label:'Weekly',usedPercent:35}]}}]})},git:{status:()=>({_tag:'Success',value:{refName:'main',pr:{number:125,state:'open',title:'Feature'},workingTree:{files:[{path:'src/board.ts',insertions:9,deletions:1}],insertions:9,deletions:1}}})},detail:{threadAtom:({threadId})=>({projection:{providerThreads:[{id:threadId,contextUsage:{usedTokens:24000,maxTokens:128000}}],visibleTurnItems:[{item:{type:'command_execution',input:'echo '+threadId,output:'output for '+threadId}}]}})},status:t=>t.id==='2'?'input':'working',router:{navigate:r=>window.destination=r.params}});
+rows[2].hasPendingUserInput=true;
+const tabs=window.tabs={'A:0':{sessions:{one:{title:"Docs",tabId:"one",runtime:"server"},two:{title:"Home",tabId:"two",runtime:"server"}},activeTabId:"two"}};
+const devices={devices:[{hostId:"mac",id:"phone",platform:"ios",name:"Test phone"}],hosts:[],sessions:[{threadId:"0",hostId:"mac",deviceId:"phone"}]};
+window.feeds=0;
+window.reports=[];
+const aggregateUsage=rows=>{
+  const n=rows.length?1:0;
+  const model={provider:"Codex",model:"gpt-6.3-astra",costUsd:7.25*n,totalTokens:1200000*n,records:n,unpricedRecords:0};
+  return {...model,providers:[model],models:[model],uncachedInputTokens:250000*n,cachedInputTokens:800000*n,cacheCreationTokens:0,outputTokens:150000*n,reasoningTokens:16000*n,sessions:8*n,costQuality:{unpricedShare:0},contractMismatches:[],duplicateSources:rows.slice(1)};
+};
+install({
+  previews:()=>tabs,runtimeId:(ref,epoch,id)=>id,
+  devices:{state:()=>({_tag:"Success",value:devices})},deviceAccess:async()=>({}),
+  loadDevice:async()=>({fleetStream:()=>({canvas:document.createElement("canvas"),state:{hasFrame:true}})}),
+  loadBrowser:async()=>({access:async()=>({}),painter:(canvas,ready)=>({paint:ready,stop:()=>{}}),
+    connect:(input,handlers)=>{window.feed=input;window.feeds++;handlers.onFrame();return {stop:()=>window.feeds--}}}),
+  aggregateUsage,
+store:{get:a=>a,subscribe:(a,fn)=>{const listener=()=>fn();notify.add(listener);return ()=>notify.delete(listener)}},projects:{projectsAtom:[{environmentId:'A',id:0,title:'T3 Code',workspaceRoot:'/example'}]},machines:{environmentsAtom:hosts},threads:{visibleThreadShellsAtom:rows},config:{usageSummary:q=>{reports.push(q);return q.environmentId==="C"?{_tag:"Failure"}:{_tag:"Success",value:{sources:[{status:"ok"}]}}},liveHostResources:()=>load,configValueAtom:()=>({settings:{enableDeviceSupport:true},providers:[{instanceId:'Codex',usageLimits:{windows:[{label:'Weekly',usedPercent:35}]}}]})},git:{status:()=>({_tag:'Success',value:{refName:'main',pr:{number:125,state:'open',title:'Feature'},workingTree:{files:[{path:'src/board.ts',insertions:9,deletions:1}],insertions:9,deletions:1}}})},detail:{threadAtom:({threadId})=>({projection:{providerThreads:[{id:threadId,contextUsage:{usedTokens:24000,maxTokens:128000}}],visibleTurnItems:[{item:{type:'command_execution',input:'echo '+threadId,output:'output for '+threadId}}]}})},status:t=>t.hasPendingUserInput?'input':t.id==='3'?'limited':'working',router:{navigate:r=>window.destination=r.params}});
 window.rows=rows;
 </script></body></html>`;
 (async () => {
@@ -59,8 +76,64 @@ window.rows=rows;
         await page.screenshot({ path: name + ".png" });
     };
     const root = page.locator(".node").filter({ hasText: "Improve the card" });
-    await root.locator(".tokens").waitFor();
+    await root.getByText("Context 19%").waitFor();
     await snap("canvas");
+    await page.locator(".summary button").click();
+    await page.locator(".requests").getByText("Review sync changes").waitFor();
+    await snap("requests");
+    await page.evaluate(() => {
+      rows[2].hasPendingUserInput = false;
+      notify.forEach((f) => f());
+    });
+    await page.locator(".summary button").waitFor({ state: "detached" });
+    assert.equal(await page.locator(".attention").isVisible(), false);
+    assert.equal(await page.evaluate(() => window.feeds), 0);
+    await root.getByLabel(/View browser/).click();
+    await page.locator(".screen canvas").waitFor();
+    assert.equal(await page.evaluate(() => window.feed.interactive), false);
+    assert.equal(await page.evaluate(() => window.feed.tabId), "two");
+    await page.getByLabel("Browser tab").selectOption({ label: "Docs" });
+    await page.waitForFunction(() => window.feed.tabId === "one");
+    assert.equal(await page.evaluate(() => window.feeds), 1);
+    assert.equal(
+      await page.evaluate(() =>
+        localStorage["fleet.canvas.v1"].includes("browser"),
+      ),
+      false,
+    );
+    await page.getByLabel("Close panel").click();
+    assert.equal(await page.evaluate(() => window.feeds), 0);
+    await page.evaluate(() => {
+      const view = document.createElement("webview");
+      view.dataset.previewTab = "desktop";
+      view.capturePage = async () => ({
+        toDataURL: () => document.createElement("canvas").toDataURL(),
+      });
+      document.body.append(view);
+      tabs["A:0"] = {
+        sessions: {
+          desktop: {
+            tabId: "desktop",
+            runtime: "desktop",
+            navStatus: { title: "Local" },
+          },
+        },
+      };
+      notify.forEach((f) => f());
+    });
+    await root.getByLabel("View browser on canvas", { exact: true }).click();
+    await page.getByAltText("Browser preview").waitFor();
+    await page.evaluate(() => {
+      delete tabs["A:0"];
+      notify.forEach((f) => f());
+    });
+    await page.getByText("Session no longer available").waitFor();
+    assert.equal(await page.locator(".screen img").count(), 0);
+    await page.getByLabel("Close panel").click();
+    await root.getByLabel(/View device/).click();
+    await page.locator(".screen canvas").waitFor();
+    await page.getByLabel("Close panel").click();
+
     assert.equal(await page.locator(".hub .host-load").count(), 2);
     await page.locator(".hub .host-load").first().click();
     assert.equal(await page.locator(".host-row").count(), 3);
@@ -78,7 +151,24 @@ window.rows=rows;
     await page.getByLabel("Close machines").click();
     assert.equal(await page.locator(".terminal").count(), 0);
     await page.locator('[data-action="usage"]').first().click();
+    await page.getByText("65% left").first().waitFor();
+    await snap("weekly");
+    await page.getByText("All limits", { exact: true }).click();
     await page.getByText("35% used").first().waitFor();
+    await page.getByText("Activity", { exact: true }).click();
+    await page
+      .getByText("2 of 3 machines reporting", { exact: false })
+      .waitFor();
+    await page.locator(".usage-total").getByText("1.2M").waitFor();
+    await page.getByText("Shared sources count once in the total.").waitFor();
+    await page.getByText("30 days", { exact: true }).click();
+    assert.equal(await page.evaluate(() => reports.length), 6);
+    await snap("usage");
+    await page.getByLabel("Filter by machine").selectOption("A");
+    await page
+      .getByText("1 of 1 machines reporting", { exact: false })
+      .waitFor();
+    await page.getByLabel("Filter by machine").selectOption("");
     await page.getByLabel("Close usage").click();
     await root.getByLabel("Session output").click();
     await page.getByText("output for 0", { exact: false }).waitFor();
@@ -159,7 +249,12 @@ window.rows=rows;
       "usage, session opt-in, Git, loopback frame, project collapse, drag, resize and persistent note passed",
     );
     await page.getByLabel("Fit graph (F)").click();
-    await page.getByText("Index local workspaces").click();
+    await page.evaluate(() => {
+      rows[3].hasPendingApprovals = true;
+      notify.forEach((f) => f());
+    });
+    await page.locator(".summary button").click();
+    await page.locator(".requests").getByText("Index local workspaces").click();
     assert.deepEqual(await page.evaluate(() => window.destination), {
       environmentId: "B",
       threadId: "3",

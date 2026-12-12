@@ -311,7 +311,7 @@
   background: color-mix(in srgb, var(--tone) 9%, #191a1a);
   border: 1px solid color-mix(in srgb, var(--tone) 35%, transparent);
 }
-#t3-fleet .device {
+#t3-fleet .hub .device {
   display: grid;
   place-items: center;
   background: color-mix(in srgb, var(--tone) 12%, transparent);
@@ -620,7 +620,7 @@
   margin-left: auto;
   margin-right: 6px;
 }
-#t3-fleet .tokens {
+#t3-fleet .context-size {
   color: var(--tone, #a5c3fa);
   font:
     11px ui-monospace,
@@ -1092,4 +1092,400 @@
   #t3-fleet .canvas-tools span {
     display: none;
   }
+}
+
+#t3-fleet .summary button {
+  pointer-events: auto;
+  color: #ff9a76;
+  margin: -5px 0;
+  padding: 5px 7px;
+  background: #ff835912;
+  gap: 4px;
+}
+#t3-fleet .summary button:hover,
+#t3-fleet .summary button[aria-expanded="true"] {
+  background: #ff835928;
+}
+#t3-fleet .summary button[aria-expanded="false"] svg {
+  transform: rotate(180deg);
+}
+#t3-fleet .attention {
+  top: auto;
+  bottom: 72px;
+  left: 22px;
+  right: auto;
+}
+#t3-fleet .requests {
+  overflow: auto;
+  padding: 6px;
+}
+#t3-fleet .requests button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18px;
+  text-align: left;
+  padding: 11px;
+  gap: 4px;
+}
+#t3-fleet .requests button:hover {
+  background: #ffffff09;
+}
+#t3-fleet .requests strong {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+#t3-fleet .requests span,
+#t3-fleet .requests small {
+  grid-column: 1/-1;
+  color: var(--muted);
+}
+#t3-fleet .requests span {
+  color: #ffac8c;
+  font-size: 12px;
+}
+#t3-fleet .quota {
+  width: min(446px, 94vw);
+  font-variant-numeric: tabular-nums;
+}
+#t3-fleet .quota .bar strong {
+  margin-right: auto;
+}
+#t3-fleet .report {
+  padding: 16px 19px 20px;
+  scrollbar-gutter: stable;
+}
+#t3-fleet .range {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  background: #121412;
+  border-radius: 10px;
+  margin-bottom: 8px;
+}
+#t3-fleet .range button {
+  height: 29px;
+  flex: 1;
+  font-size: 12px;
+  color: #b9bdb8;
+}
+#t3-fleet .range button[aria-pressed="true"] {
+  background: #353735;
+  color: #fff;
+  box-shadow: 0 1px 5px #0005;
+}
+#t3-fleet .usage-total {
+  display: flex;
+  justify-content: space-between;
+  margin: 20px 0 12px;
+}
+#t3-fleet .usage-total > div:last-child {
+  text-align: right;
+}
+#t3-fleet .usage-total strong {
+  display: block;
+  font-weight: 550;
+  font-size: 25px;
+  letter-spacing: -0.04em;
+  margin-top: 1px;
+}
+#t3-fleet .usage-total small {
+  font-size: 12px;
+}
+#t3-fleet .distribution {
+  display: flex;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--line);
+}
+#t3-fleet .distribution i {
+  height: 7px;
+  min-width: 0;
+  width: 0;
+  border-radius: 0;
+}
+#t3-fleet .legend {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 25px;
+  margin: 14px 0 10px;
+}
+#t3-fleet .legend div {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  color: #c5c6c2;
+}
+#t3-fleet .legend span {
+  margin-left: auto;
+  color: var(--fg);
+}
+#t3-fleet .usage-row {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: minmax(0, 1fr) 65px 92px;
+  padding: 5px 0;
+  font-size: 12px;
+  color: #d4d7d2;
+}
+#t3-fleet .usage-row > :first-child {
+  overflow-wrap: anywhere;
+}
+#t3-fleet .usage-row span:not(:first-child) {
+  text-align: right;
+}
+#t3-fleet .usage-row.provider {
+  font-weight: 550;
+  color: var(--fg);
+  margin-top: 5px;
+}
+#t3-fleet .report h3 {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  margin: 16px 0 7px;
+}
+#t3-fleet .report p,
+#t3-fleet .report .coverage {
+  color: #e4ba90;
+  font-size: 11px;
+  margin: 0 0 6px;
+  display: block;
+}
+#t3-fleet .report p {
+  margin-top: 12px;
+}
+#t3-fleet .report section {
+  margin-top: 10px;
+  padding: 12px;
+  background: #ffffff06;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+#t3-fleet .report section > b {
+  display: block;
+  font-weight: 550;
+}
+#t3-fleet .report section > small {
+  display: block;
+  margin: 4px 0;
+}
+#t3-fleet .report section h4 {
+  color: #b5caba;
+  font-size: 12px;
+  margin: 10px 0 4px;
+}
+#t3-fleet .report .window {
+  font-size: 12px;
+}
+#t3-fleet .report .window b {
+  font-weight: 500;
+}
+#t3-fleet .controls button:is([data-action="browser"], [data-action="device"]) {
+  position: relative;
+  color: #82e7b6;
+  background: #79daa116;
+}
+#t3-fleet
+  .controls
+  button:is([data-action="browser"], [data-action="device"]):after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  position: absolute;
+  right: 2px;
+  top: 3px;
+  border-radius: 50%;
+  background: #8ff0bb;
+  box-shadow: 0 0 0 1.5px #1c211e;
+}
+#t3-fleet
+  .controls
+  button:is([data-action="browser"], [data-action="device"]):is(
+    :hover,
+    [aria-pressed="true"]
+  ) {
+  background: #79daa139;
+}
+#t3-fleet .context-size {
+  font-family: inherit;
+  font-size: 11px;
+  color: #acb0ac;
+}
+#t3-fleet .screen .body {
+  display: flex;
+  flex-direction: column;
+  background: #101110;
+  padding: 0;
+  position: relative;
+}
+#t3-fleet .screen-tools {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 12px;
+  background: #181a18;
+  font-size: 11px;
+  color: var(--muted);
+}
+#t3-fleet .screen-tools select {
+  min-width: 0;
+  flex: 1;
+  color: #e3e4de;
+  background: #252825;
+  border: none;
+  border-radius: 5px;
+  padding: 4px;
+}
+#t3-fleet .screen-tools button {
+  color: #ffa07e;
+}
+#t3-fleet .screen-view {
+  flex: 1;
+  min-height: 0;
+}
+#t3-fleet .screen-view :is(canvas, img) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+#t3-fleet .screen .body small:not(:empty) {
+  position: absolute;
+  bottom: 12px;
+  align-self: center;
+  background: #252724e8;
+  color: #eee;
+  padding: 6px 12px;
+  border-radius: 7px;
+}
+#t3-fleet .quota .bar [data-action="nativeUsage"] {
+  width: auto;
+  font-size: 12px;
+  gap: 4px;
+  padding-inline: 6px;
+  font-weight: 450;
+}
+#t3-fleet .quota .bar [data-action="nativeUsage"] svg {
+  height: 13px;
+  width: 13px;
+}
+#t3-fleet .report-modes {
+  display: flex;
+  flex: none;
+  gap: 19px;
+  padding: 0 19px;
+  border-bottom: 1px solid var(--line);
+}
+#t3-fleet .report-modes button {
+  color: var(--muted);
+  height: 39px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+#t3-fleet .report-modes button[aria-pressed="true"] {
+  color: var(--fg);
+  border-color: var(--hot);
+}
+#t3-fleet .week-heading {
+  display: flex;
+  justify-content: space-between;
+  font-size: 16px;
+  align-items: baseline;
+  font-weight: 550;
+  margin-bottom: 12px;
+}
+#t3-fleet .week-heading small {
+  font-weight: 400;
+}
+#t3-fleet .report .week {
+  padding: 12px 14px 2px;
+  background: #232523;
+}
+#t3-fleet .week > b {
+  font-size: 14px;
+}
+#t3-fleet .week-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 14px;
+  padding: 8px 0 11px;
+  --level: #86dcb5;
+}
+#t3-fleet .week-row + .week-row {
+  border-top: 1px solid var(--line);
+}
+#t3-fleet .week-row.low {
+  --level: #ff8a75;
+}
+#t3-fleet .week-row.warn {
+  --level: #f2c274;
+}
+#t3-fleet .week-row strong {
+  color: var(--level);
+  font-size: 19px;
+  font-weight: 570;
+  letter-spacing: -0.03em;
+  text-align: right;
+}
+#t3-fleet .week-row strong small {
+  font-size: 12px;
+  color: inherit;
+  font-weight: 450;
+  letter-spacing: 0;
+}
+#t3-fleet .week-row > span {
+  font-size: 12px;
+  color: #d4d7d2;
+  overflow-wrap: anywhere;
+}
+#t3-fleet .week-row > small {
+  text-align: right;
+}
+#t3-fleet .week-track {
+  overflow: hidden;
+  height: 6px;
+  border-radius: 5px;
+  background: #ffffff16;
+}
+#t3-fleet .week-track div {
+  height: 100%;
+  background: var(--level);
+  border-radius: 5px;
+}
+#t3-fleet .no-week {
+  font-size: 12px;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+#t3-fleet .no-week small {
+  display: block;
+  margin-top: 3px;
+}
+#t3-fleet .daily {
+  display: flex;
+  gap: 1px;
+  height: 53px;
+  margin: 12px 0 17px;
+  border-bottom: 1px solid var(--line);
+}
+#t3-fleet .daily div {
+  display: flex;
+  flex: 1;
+  align-items: end;
+  justify-content: center;
+  cursor: help;
+}
+#t3-fleet .daily span {
+  background: #ed936d;
+  border-radius: 3px 3px 0 0;
+  width: 85%;
+  max-width: 28px;
+  min-height: 1px;
+}
+#t3-fleet .daily div:hover span {
+  background: #ffc2a3;
 }

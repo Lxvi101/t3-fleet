@@ -114,3 +114,23 @@ test("layout has no overlaps, even with repeated ids on different machines and a
       );
   assert.ok(paths.every((p) => !p.d.includes("NaN")));
 });
+
+test("attention follows explicit questions and approvals and excludes mirrored native children", () => {
+  const { nodes } = load(
+    [
+      { s: "approval", pendingSubagentRequest: "approval" },
+      { id: "question", s: "input", hasPendingUserInput: true },
+      { id: "limit", s: "limited" },
+      { id: "guest", s: "request" },
+      { id: "old", s: "input" },
+    ],
+    new Map([
+      [key("A", "root"), { subagents: [{ id: "one", status: "running" }] }],
+    ]),
+  );
+  assert.deepEqual(
+    [...nodes.values()].filter((n) => n.attention).map((n) => n.ref.threadId),
+    ["root", "question"],
+  );
+  assert.equal(nodes.get(key("A", "guest")).state, "Message");
+});

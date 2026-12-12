@@ -11,15 +11,22 @@ import {
 import {
   esc,
   activity,
-  tokens,
+  contextBadge,
   usageFor,
-  limits,
   gitContent,
   previewPanel,
   notePanel,
 } from "./panels.js";
 import { resources, compact } from "./resources.js";
+import { usagePanel } from "./usage.js";
+import { screenPanel, screenSources } from "./screens.js";
+const isScreen = (type) => type === "browser" || type === "device";
 const paths = {
+  refresh: '<path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/>',
+  browser:
+    '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20M6 6.5h1"/>',
+  device:
+    '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>',
   pin: '<path d="m15 3 6 6-3 1-4 5-1 4-8-8 4-1 5-4zM9 15l-6 6"/>',
   git: '<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8v8m12-7q0 6-10 6"/>',
   preview:
@@ -134,7 +141,8 @@ export function install(api) {
       <label>${svg("search")}<input type="search" placeholder="Find a thread" aria-label="Find a thread" autocomplete="off" spellcheck="false"><kbd>/</kbd></label>
     </header>
     <aside class="usage machines" hidden><div class="bar">Machine resources ${button("machines", "close", "Close machines")}</div><div class="machine-report"></div></aside>
-    <aside class="usage quota" hidden><div class="bar">Usage ${button("usage", "close", "Close usage")}</div><div class="report"></div></aside>
+    <aside class="usage quota" hidden><div class="bar"><strong>Usage</strong><button data-action="nativeUsage">Open T3 Usage ${svg("jump")}</button><button data-action="refresh" title="Refresh usage" aria-label="Refresh usage" hidden>${svg("refresh")}</button>${button("usage", "close", "Close usage")}</div><div class="report-modes"><button data-mode="weekly" aria-pressed="true">Weekly</button><button data-mode="activity" aria-pressed="false">Activity</button><button data-mode="limits" aria-pressed="false">All limits</button></div><div class="report"></div></aside>
+    <aside class="usage attention" hidden><div class="bar">Needs input ${button("attention", "close", "Close requests")}</div><div class="requests"></div></aside>
     <div class="notice" role="status" hidden></div>
     <div class="empty" hidden><strong></strong><button data-action="recent">Show last 24 hours</button></div>
     <footer><span class="summary"></span>
@@ -169,7 +177,11 @@ export function install(api) {
   }
   function save() {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(state));
+      // Streams are opt-in for this visit. Never restore an active viewer.
+      const tiles = Object.fromEntries(
+        Object.entries(state.tiles).filter(([, t]) => !isScreen(t.type)),
+      );
+      localStorage.setItem(storageKey, JSON.stringify({ ...state, tiles }));
       return true;
     } catch {
       notify(
@@ -178,6 +190,9 @@ export function install(api) {
       return false;
     }
   }
+  let reportMode = "weekly";
+  const usagePanelView = usagePanel(api, queue);
+  const screens = screenSources(api, queue);
   const monitor = resources(api, queue);
   const gitSubs = new Map();
   function watchGit(cards, tiles, online) {
@@ -387,19 +402,52 @@ export function install(api) {
           n.state === "Running" &&
           (!machine.value || machine.value === n.env),
       ).length;
-      const blocked = active.filter(
-        (n) =>
-          online.has(n.env) &&
-          (!machine.value || machine.value === n.env) &&
-          ["Input", "Approval", "Limited"].includes(n.state),
-      ).length;
-      $(".summary").innerHTML =
-        `${svg("spark")}<span>${working} running</span>${blocked ? `<em>${blocked} need${blocked === 1 ? "s" : ""} input</em>` : ""}<small>${online.size} of ${graph.hosts.length} online</small>`;
+      const pending = [...filtered.visible.values()].filter(
+        (n) => !n.context && online.has(n.env) && n.attention,
+      );
+      const attention = $(".attention");
+      if (!pending.length) attention.hidden = true;
+      update(
+        $(".summary"),
+        `${svg("spark")}<span>${working} running</span>${pending.length ? `<button data-action="attention" aria-expanded="${!attention.hidden}">${pending.length} need${pending.length === 1 ? "s" : ""} input ${svg("expand")}</button>` : ""}<small>${online.size} of ${graph.hosts.length} online</small>`,
+      );
+      update(
+        $(".requests"),
+        attention.hidden
+          ? ""
+          : pending
+              .map(
+                (n) =>
+                  `<button data-thread="${esc(n.id)}"><strong>${esc(n.title)}</strong>${svg("jump")}<span>${esc(n.attention)}</span><small>${esc([n.host, n.project].filter(Boolean).join(" · "))}</small></button>`,
+              )
+              .join(""),
+      );
+      $(".requests").onclick = (e) => {
+        const n = filtered.visible.get(
+          e.target.closest("button")?.dataset.thread,
+        );
+        if (n?.attention) {
+          dialog.close();
+          void router.navigate({
+            to: "/$environmentId/$threadId",
+            params: n.ref,
+          });
+        }
+      };
       monitor.sync(graph.hosts);
       if (!$(".machines").hidden)
         update($(".machine-report"), monitor.report(graph.hosts, active));
       watchGit(surface.cards, surface.tiles, online);
       drawSurface(graph, projections, online);
+      if ($(".quota").hidden) usagePanelView.close();
+      else
+        update(
+          $(".report"),
+          usagePanelView.report(
+            graph.hosts.filter((h) => !machine.value || h.id === machine.value),
+            reportMode,
+          ),
+        );
       empty.hidden = filtered.matches > 0 || surface.tiles.length > 0;
       if (!empty.hidden) {
         $(".empty strong").textContent = search.value
@@ -542,7 +590,8 @@ export function install(api) {
         render();
       };
     }
-    const report = [];
+    const sources = screens.sync(graph.hosts);
+    const feeds = new Map();
     for (const n of surface.cards) {
       const s = online.has(n.env) ? n.state : "Offline";
       const info =
@@ -553,13 +602,17 @@ export function install(api) {
         projections.get(key(n.ref.environmentId, n.ref.threadId)),
         n,
       );
-      const badge = tokens(usage);
+      const badge = contextBadge(usage);
+      const connected = online.has(n.env)
+        ? sources(n)
+        : { browser: [], device: [] };
+      feeds.set(n.id, connected);
       const pinned = !!state.pins[n.id];
       const el = draw(n.id, "node", n);
       if (!el.firstChild) {
         el.innerHTML = `<div class="meta"><span class="status"></span><time></time>${svg("jump")}</div>
           <strong tabindex="0" role="link"></strong><p></p><div class="foot"></div>
-          <div class="controls">${button("pin", "pin", "Pin to canvas")}${n.native ? "" : button("terminal", "command", "Session output") + button("git", "git", "Git changes") + button("preview", "preview", "Local web preview")}${button("attach", "note", "Attach note")}<div class="badge"></div></div><div class="resize" title="Resize"></div>`;
+          <div class="controls">${button("pin", "pin", "Pin to canvas")}${n.native ? "" : button("terminal", "command", "Session output") + button("git", "git", "Git changes") + button("preview", "preview", "Local web preview")}${button("attach", "note", "Attach note")}${n.native ? "" : button("browser", "browser", "View browser") + button("device", "device", "View device")}<div class="badge"></div></div><div class="resize" title="Resize"></div>`;
         el.onclick = (e) => {
           if (moved) return;
           const b = e.target.closest("button"),
@@ -623,6 +676,13 @@ export function install(api) {
           b.title = pinned ? "Unpin and reset position" : "Pin to canvas";
           b.setAttribute("aria-label", b.title);
         }
+        if (isScreen(a)) {
+          const count = connected[a].length;
+          b.hidden = !count;
+          b.title =
+            "View " + a + (count > 1 ? " (" + count + ")" : "") + " on canvas";
+          b.setAttribute("aria-label", b.title);
+        }
         if (a !== "attach")
           b.setAttribute(
             "aria-pressed",
@@ -633,16 +693,18 @@ export function install(api) {
             ),
           );
       }
-      if (!$(".quota").hidden)
-        report.push(
-          `<div class="window"><span title="${esc(n.title)}">${esc(n.title)}</span>${badge || "<small>—</small>"}</div>${Number.isFinite(usage?.totalProcessedTokens) ? "<small>" + usage.totalProcessedTokens.toLocaleString() + " tokens processed</small>" : ""}`,
-        );
     }
     for (const b of surface.tiles) {
       const t = state.tiles[b.id],
         n = graph.nodes.get(t.owner);
-      const el = draw(t.id, "tile " + t.type, b);
+      const el = draw(
+        t.id,
+        "tile " + (isScreen(t.type) ? "screen" : t.type),
+        b,
+      );
       const labels = {
+        browser: "Browser",
+        device: "Device",
         terminal: "Session output",
         preview: "Web preview",
         git: "Git changes",
@@ -652,10 +714,12 @@ export function install(api) {
         el.innerHTML = `<div class="bar">${svg(t.type === "terminal" ? "command" : t.type)}<strong>${labels[t.type]}</strong><small></small>${button("dismiss", "close", t.type === "note" ? "Delete note" : "Close panel")}</div><div class="body"></div><div class="resize" title="Resize"></div>`;
         el.querySelector(".bar button").onclick = () => removeTile(t);
         const body = el.querySelector(".body");
+        if (isScreen(t.type)) el.screen = screenPanel(body, api, t.type);
         if (t.type === "preview") previewPanel(body, t, save);
         if (t.type === "note") notePanel(body, t, save, notify, button);
       }
       const body = el.querySelector(".body");
+      el.screen?.sync(n?.ref, feeds.get(t.owner)?.[t.type] || []);
       update(el.querySelector(".bar small"), esc(n?.title || ""));
       if (t.type === "terminal") {
         const output = activity(projections.get(t.owner));
@@ -671,20 +735,9 @@ export function install(api) {
         update(body, gitContent(n, sub ? store.get(sub.atom) : null));
       }
     }
-    if (!$(".quota").hidden)
-      update(
-        $(".report"),
-        `<h3>Context · tokens</h3>${report.join("") || "<small>No visible sessions</small>"}<h3>Provider limits</h3>` +
-          graph.hosts
-            .filter((h) => !machine.value || h.id === machine.value)
-            .map(
-              (h) =>
-                `<h4>${esc(h.name)}</h4>${h.online ? limits(store.get(api.config.configValueAtom(h.id))) : "Offline"}`,
-            )
-            .join(""),
-      );
     for (const [id, el] of elements)
       if (!used.has(id)) {
+        el.screen?.stop();
         el.remove();
         elements.delete(id);
       }
@@ -722,7 +775,14 @@ export function install(api) {
     $('header [data-action="machines"]').setAttribute("aria-pressed", "false");
     for (const s of gitSubs.values()) s.stop();
     gitSubs.clear();
-    for (const el of elements.values()) el.remove();
+    for (const el of elements.values()) {
+      el.screen?.stop();
+      el.remove();
+    }
+    screens.close();
+    usagePanelView.close();
+    $(".attention").hidden = true;
+    update($(".requests"), "");
     elements.clear();
     $(".quota").hidden = true;
     $('header [data-action="usage"]').setAttribute("aria-pressed", "false");
@@ -732,7 +792,26 @@ export function install(api) {
     timer = null;
     drag = null;
   });
+  function setReportMode(mode) {
+    reportMode = mode;
+    for (const tab of dialog.querySelectorAll("[data-mode]"))
+      tab.setAttribute("aria-pressed", String(tab.dataset.mode === mode));
+    $('[data-action="refresh"]').hidden = mode !== "activity";
+    $(".report").scrollTop = 0;
+  }
   const actions = {
+    attention: () => {
+      $(".attention").hidden = !$(".attention").hidden;
+      render();
+    },
+    nativeUsage: () => {
+      dialog.close();
+      void router.navigate({ to: "/usage" });
+    },
+    refresh: () => {
+      usagePanelView.refresh();
+      render();
+    },
     back: () => dialog.close(),
     fit: () => {
       fit(true);
@@ -758,6 +837,7 @@ export function install(api) {
       if (!$(".machines").hidden) actions.machines();
       const p = $(".quota");
       p.hidden = !p.hidden;
+      if (!p.hidden) setReportMode("weekly");
       $('header [data-action="usage"]').setAttribute(
         "aria-pressed",
         String(!p.hidden),
@@ -778,6 +858,16 @@ export function install(api) {
   dialog.addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (!b) return;
+    if (b.dataset.mode) {
+      setReportMode(b.dataset.mode);
+      render();
+      return;
+    }
+    if (b.dataset.days) {
+      usagePanelView.range(Number(b.dataset.days));
+      render();
+      return;
+    }
     if (b.dataset.gpu) {
       monitor.toggle(b.dataset.gpu);
       render();
@@ -801,6 +891,10 @@ export function install(api) {
     e.stopPropagation();
     if (e.key === "Escape") {
       e.preventDefault();
+      if (!$(".attention").hidden) {
+        actions.attention();
+        return;
+      }
       if (!$(".machines").hidden) {
         actions.machines();
         return;

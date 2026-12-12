@@ -87,9 +87,80 @@ module.exports = function attach(directory, revision, html) {
   )?.[1];
   const gpu =
     terminal && run ? "terminal: deps." + terminal + ", run: " + run + "," : "";
+  // Follow the same lazy imports as T3's Usage and preview panels.
+  const readChunk = (name) => {
+    const file = files.find(
+      (f) => f.startsWith(name + "-") && f.endsWith(".js"),
+    );
+    if (!file) throw Error("Missing T3 module " + name);
+    return { file, code: fs.readFileSync(path.join(assets, file), "utf8") };
+  };
+  const imported = (source, local) =>
+    match(source, new RegExp("[,{]([\\w$]+) as " + escaped(local) + "[,}]"));
+  const exportName = (source, local) =>
+    match(source, new RegExp("[,{]" + escaped(local) + " as ([\\w$]+)[,}]"));
+  const usage = readChunk("_chat.usage").code;
+  const call =
+    /\.buckets\.filter\([\w$]+\)\}\}\]\);return ([\w$]+)\([\w$]+,(\d+)\)/;
+  const aggregate = imported(usage, match(usage, call));
+  const version = usage.match(call)[2];
+  const previews = match(
+    js,
+    /([\w$]+)\(\),[\w$]+\.get\([\w$]+\)\)\.find\([\w$]+=>[\w$]+\.runtimeTabId===/,
+  );
+  const runtimeId = match(
+    js,
+    /runtimeTabId:([\w$]+)\([\w$]+,[\w$]+\.serverEpoch,[\w$]+\.tabId\)/,
+  );
+  const mini = readChunk("ThreadPreviewMiniPlayer").code;
+  const browser = readChunk("ServerBrowserSurface");
+  const browserAccess = imported(
+    mini,
+    match(mini, /await ([\w$]+)\([\w$]+\.environmentId,[\w$]+\);/),
+  );
+  const painter = imported(
+    mini,
+    match(mini, /body\.append\([\w$]+\);let [\w$]+=([\w$]+)\([\w$]+\),/),
+  );
+  const connect = imported(
+    mini,
+    match(
+      mini,
+      /([\w$]+)\(\{access:[\w$]+,threadId:[\w$]+\.threadId,tabId:[\w$]+\.tabId,maxWidth:/,
+    ),
+  );
+  const server = readChunk("ServerUpdateAction");
+  const devices = exportName(
+    server.code.slice(server.code.lastIndexOf("export{")),
+    match(
+      server.code,
+      /let [\w$]+=([\w$]+)\.state\(\{environmentId:[\w$]+,input:\{\}\}\);return [\w$]+\.getNodes\(\)\.has/,
+    ),
+  );
+  const device = readChunk("DeviceStreamView");
+  const deviceAccess = imported(
+    device.code,
+    match(
+      device.code,
+      /renewAccess:\(\)=>([\w$]+)\([\w$]+\.environmentId,[\w$]+\.hostId\)/,
+    ),
+  );
+  const stream = match(
+    device.code,
+    /([\w$]+)\(\{environmentId:[\w$]+\.environmentId,hostId:[\w$]+\.hostId,platform:[\w$]+\.platform,deviceId:[\w$]+\.deviceId,access:/,
+  );
+  // Expose the stream atom only in the staged client. Its finalizer owns teardown.
+  fs.appendFileSync(
+    path.join(assets, device.file),
+    "\nexport {" + stream + " as fleetStream};\n",
+  );
   const link = `
-;Promise.all([import("/board-${revision}.js"), import("./${chunk}")]).then(([ui, deps]) =>
+;Promise.all([import("/board-${revision}.js"), import("./${chunk}"), import("./${server.file}")]).then(([ui, deps, server]) =>
   ui.install({ store: ${store}, machines: ${machines}, threads: ${threads}, projects: ${projects},
+    aggregateUsage: rows => deps.${aggregate}(rows, ${version}),
+    previews: ${previews}, runtimeId: ${runtimeId},
+    loadBrowser: () => import("./${browser.file}").then(m => ({access:m.${browserAccess}, painter:m.${painter}, connect:m.${connect}})),
+    devices: server.${devices}, deviceAccess: server.${deviceAccess}, loadDevice: () => import("./${device.file}"),
     ${gpu} status: ${status}, router: ${router}, families: ${families}, config: ${config}, git: deps.${git}, detail: deps.${exported} })
 ).catch(error => console.error("Fleet unavailable", error));
 `;

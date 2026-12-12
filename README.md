@@ -58,6 +58,7 @@ If the old interface is still visible, save drafts and reload the desktop with *
 * **Live** shows active work, requests for input, and their parents. **24h** and **7d** include recent threads available to T3's sidebar. On first open without active work or saved items, Fleet selects **24h**.
 * Choose a machine or press **/** to search. Matching children retain their parents for context. A dashed line indicates a relationship across machines.
 * Drag the canvas to pan. Pinch or use **+** and **−** to zoom, **0** for actual size, and **F** to fit the graph.
+* **Needs input** lists online threads matching the filters with a pending question or approval, including a request from a subagent. Choose a request to open its thread. Rate limits and guest messages have separate states.
 * Select a card to open its thread. A provider subagent without its own thread opens the parent. **Esc** clears a search or returns to the workspace.
 
 ## One canvas
@@ -68,11 +69,19 @@ Drag a thread to pin it, or use its pin icon. Drag the lower-right corner to res
 
 * The terminal icon opts a session into a read-only feed of recent commands, output, messages and file changes. Fleet keeps the panel choice but reads its text from T3 each time. Close it to opt out. Provider children without their own T3 thread use the parent session.
 * The branch icon opens T3’s working-tree status, changed files, line counts and available pull request details. Multiple sessions sharing a checkout see the same changes.
+* A green browser or phone button means T3 has an open tab or device session attached to that thread. Select it to open a resizable, view-only preview. Switch tabs or devices from the viewer. Closing the panel or leaving Fleet releases the viewer and keeps the agent session running. Fleet does not save these panels or their contents.
 * The globe opens a sandboxed preview. Enter a loopback URL such as `localhost:5173` and press **Load**. The address must be reachable on this Mac. Use a local forwarded port for a remote server. The URL is remembered and reloaded when the panel reopens. Credentials, query strings and fragments are excluded. Sites can block embedding.
 * **Note** creates a free-standing note. The note icon on a thread attaches one to that thread. Add checklist items, paste or drop a screenshot, or use the image button. Images are resized to at most 1400 pixels along the long edge. Notes are private to the local frontend and never sent to agents by Fleet.
-* **Usage** shows context size, processed totals when available, and provider limits and reset times reported by connected machines. Hover a token count for extra fields. Context size measures the current window. Billed tokens can differ.
 
 The canvas lives in this desktop profile’s local storage under `fleet.canvas.v1`. Rebuilding the frontend leaves the data in place. Clearing app storage can remove it. Attachments share the browser storage quota. The canvas is local to this Mac, with no cross-device sync.
+
+## Usage
+
+**Weekly** opens first. Each provider and model pool shows the percentage **left** and its reset time, with the most depleted accounts first. A machine can report token history without providing a weekly quota. **All limits** shows each reported window as a percentage **used**.
+
+**Activity** reads T3’s system-wide usage reports for today or the last 7, 30 or 90 calendar days. The machine selector applies. Searching or collapsing the graph does not hide usage. Combined totals use T3’s shared-source handling, so the sum of individual machine rows can be higher. Cache reads and writes count toward processed tokens. Reasoning is included in output. Estimated API value can differ from subscription charges. A thread’s **Context** percentage only measures its current context window.
+
+Choose **Open T3 Usage** to review access when a machine requests permission. The native prompt lets you select which agents may report system-wide usage, including sessions outside T3. Fleet marks unavailable sources and machines in the report.
 
 ## Machine resources
 

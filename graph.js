@@ -7,7 +7,7 @@ const clean = (value) =>
     .trim()
     .slice(0, 200);
 export const live = (s) =>
-  ["Running", "Waiting", "Input", "Approval", "Limited"].includes(s);
+  ["Running", "Waiting", "Message", "Input", "Approval", "Limited"].includes(s);
 const rank = (s) =>
   ["Input", "Approval", "Limited"].includes(s)
     ? 0
@@ -21,7 +21,7 @@ function state(t, status) {
   const special = {
     approval: "Approval",
     input: "Input",
-    request: "Input",
+    request: "Message",
     limited: "Limited",
     preparing: "Running",
     working: "Running",
@@ -101,6 +101,15 @@ export function readGraph(api, projections = new Map()) {
       model: clean(t.modelSelection?.model || t.providerInstanceId),
       branch: t.branch,
       state: s,
+      attention: t.hasPendingApprovals
+        ? "Approval requested"
+        : t.hasPendingUserInput
+          ? "Question awaiting your answer"
+          : t.pendingSubagentRequest === "approval"
+            ? "Subagent needs approval"
+            : t.pendingSubagentRequest === "user_input"
+              ? "Subagent has a question"
+              : null,
       updated: time(t.updatedAt),
       started: time(t.latestRun?.startedAt),
       subCount: t.runningSubagentCount || 0,
@@ -145,6 +154,7 @@ export function readGraph(api, projections = new Map()) {
         id: aid,
         parent: ids.get(a.parentNodeId) || id,
         native: true,
+        attention: null,
         ownerNodeId: a.id,
         title: clean(a.title || a.workflow?.name || a.prompt) || "Subagent",
         info: clean(a.progress || a.result),

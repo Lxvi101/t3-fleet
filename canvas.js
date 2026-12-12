@@ -50,6 +50,8 @@ const sizes = {
   git: [350, 244],
   terminal: [424, 280],
   preview: [510, 370],
+  browser: [540, 370],
+  device: [300, 510],
 };
 export function newTile(type, owner, surface, center) {
   const [w, h] = sizes[type];

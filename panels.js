@@ -75,26 +75,10 @@ export function usageFor(p, node) {
     totalProcessedTokens: context?.totalProcessedTokens,
   };
 }
-const short = new Intl.NumberFormat("en", {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
-export function tokens(u) {
-  if (!u) return "";
-  const summary = [];
-  for (const [field, label] of [
-    ["usedTokens", "context"],
-    ["maxTokens", "capacity"],
-    ["inputTokens", "input"],
-    ["outputTokens", "output"],
-    ["cachedInputTokens", "cached"],
-    ["totalProcessedTokens", "processed"],
-  ])
-    if (Number.isFinite(u[field]))
-      summary.push(u[field].toLocaleString() + " " + label);
-  const title = summary.join(" · ");
-  if (!Number.isFinite(u.usedTokens)) return "";
-  return `<span class="tokens" title="${esc(title)}">${short.format(u.usedTokens)}${u.maxTokens ? " / " + short.format(u.maxTokens) : " ctx"}</span>`;
+export function contextBadge(u) {
+  if (!Number.isFinite(u?.usedTokens) || !(u.maxTokens > 0)) return "";
+  const percent = Math.round((100 * u.usedTokens) / u.maxTokens);
+  return `<span class="context-size" title="Context window · ${u.usedTokens.toLocaleString()} of ${u.maxTokens.toLocaleString()} tokens">Context ${percent}%</span>`;
 }
 export function limits(config) {
   const groups = [];
@@ -113,9 +97,13 @@ export function limits(config) {
   for (const p of config?.providers || [])
     add(p.displayName || p.instanceId || p.driver, p.usageLimits?.windows);
   for (const source of config?.usageLimitSources || []) {
+    if (source.error)
+      groups.push(`<small>${esc(source.label)} · Limits unavailable</small>`);
     for (const [i, a] of (source.accounts || []).entries())
       add(
-        source.label + " · " + a.driver + " " + (i + 1),
+        [source.label, a.driver + " " + (i + 1), a.plan]
+          .filter(Boolean)
+          .join(" · "),
         a.usageLimits?.windows,
       );
     for (const a of source.quotaAccounts || [])

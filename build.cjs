@@ -66,7 +66,7 @@ try {
   for (const [file, name] of [
     ["fleet.js", "board-" + revision + ".js"],
     ["fleet.css", "board-" + revision + ".css"],
-    ...["graph", "canvas", "panels", "resources"].map((id) => [
+    ...["graph", "canvas", "panels", "resources", "usage", "screens"].map((id) => [
       id + ".js",
       id + "-" + revision + ".js",
     ]),
@@ -75,7 +75,7 @@ try {
     fs.writeFileSync(
       path.join(stage, name),
       content.replace(
-        /"\.\/(graph|canvas|panels|resources)\.js"/g,
+        /"\.\/(graph|canvas|panels|resources|usage|screens)\.js"/g,
         '"./$1-' + revision + '.js"',
       ),
     );
@@ -95,7 +95,7 @@ try {
     "assets/" + revisedEntry,
     "assets/" + revisedMain,
     "board-" + revision + ".js",
-    ...["graph", "canvas", "panels", "resources"].map(
+    ...["graph", "canvas", "panels", "resources", "usage", "screens"].map(
       (id) => id + "-" + revision + ".js",
     ),
   ]) {
