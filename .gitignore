@@ -1,0 +1,22 @@
+# Local build lock, macOS metadata and developer tools
+.build.lock
+.DS_Store
+node_modules/
+.env
+.env.*
+*.log
+
+# Test snapshots and temporary output
+/canvas.png
+/machines.png
+/project.png
+/sticky.png
+/test-results/
+
+# Never publish a generated T3 client or a desktop profile
+/.t3/
+/userdata/
+/frontends/
+/assets/
+/dist/
+*.asar

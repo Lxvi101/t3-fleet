@@ -1,0 +1,104 @@
+# Fleet Canvas for T3 Code
+
+See which agents are running, which threads need attention and which machines have room for more work. Fleet adds a live canvas to the T3 Code sidebar. It uses the machines already connected to your desktop.
+
+![Fleet showing a laptop and build server with linked agent sessions and resource meters, using simulated data](docs/canvas.png)
+
+## Install on macOS
+
+This branch contains the **custom frontend**. The [standalone app on main](https://github.com/Lxvi101/t3-fleet/tree/main) has a different installer. You only need this branch for the canvas.
+
+You need Git and a signed copy of **T3 Code (Beta)** with **View → Use Custom Frontend…**. Tested with version **0.1.16** on macOS. Remote hosts can run other operating systems. The build uses the app’s bundled runtime, so there is no separate Node, Bun, server or MCP setup.
+
+1. Clone the frontend branch into a directory you can keep.
+
+   ```sh
+   git clone --single-branch --branch custom-frontend https://github.com/Lxvi101/t3-fleet.git "$HOME/.t3/frontend-src/fleet"
+   cd "$HOME/.t3/frontend-src/fleet"
+   ```
+
+2. Review the source before running it. The default installation path is `/Applications/T3 Code (Beta).app`. For another location, first set `export T3_APP="/absolute/path/to/T3 Code (Beta).app"` in your shell.
+
+   ```sh
+   ./build.sh
+   ```
+
+3. Save drafts. In T3 Code choose **View → Use Custom Frontend…**. Press **⌘⇧G** in the folder picker, paste `~/.t3/frontends/t3-fleet` and select that folder. **Trust and Use** reloads the desktop and grants the frontend your T3 desktop permissions. Only approve code you trust.
+4. Open **Fleet** at the bottom of the sidebar. Optionally run `./install-updater.sh` from the checkout to rebuild automatically when the desktop app changes.
+
+The build verifies the signed app, runs tests, and copies the installed web client into a local build directory. It leaves the signed application intact. The repository contains Fleet’s customization code. Share the branch link, keeping the generated client and your T3 profile local.
+
+## Update or remove
+
+The optional updater rebuilds from the current checkout when **T3 Code** changes. It never pulls code from GitHub. To update **Fleet**, review the changes and rebuild from the same directory.
+
+```sh
+cd "$HOME/.t3/frontend-src/fleet"
+git fetch origin
+git diff HEAD..@{upstream}
+git pull --ff-only
+./build.sh
+```
+
+If the old interface is still visible, save drafts and reload the desktop with **⌘⇧R**. To switch back, choose **View → Restore Bundled Frontend**. The updater skips builds when Fleet is no longer selected. See [Automatic updates](#automatic-updates) for how to unload it.
+
+## Explore the graph
+
+* **Live** shows active work, requests for input, and their parents. **24h** and **7d** include recent threads available to T3's sidebar. On first open without active work or saved items, Fleet selects **24h**.
+* Choose a machine or press **/** to search. Matching children retain their parents for context. A dashed line indicates a relationship across machines.
+* Drag the canvas to pan. Pinch or use **+** and **−** to zoom, **0** for actual size, and **F** to fit the graph.
+* Select a card to open its thread. A provider subagent without its own thread opens the parent. **Esc** clears a search or returns to the workspace.
+
+## One canvas
+
+Drag a thread to pin it, or use its pin icon. Drag the lower-right corner to resize it. Pinned threads stay in **Live** after finishing while T3 still lists them. Unpin to reset a position. A linked panel or note also keeps a thread in **Live** until the last attachment closes. Search and machine filters still apply.
+
+**Projects** switches between the machine graph and colored project frames. Drag a frame by its title, or click the chevron to collapse it. The two views share threads and attachments and remember their own arrangements. **F** brings everything back into view.
+
+* The terminal icon opts a session into a read-only feed of recent commands, output, messages and file changes. Fleet keeps the panel choice but reads its text from T3 each time. Close it to opt out. Provider children without their own T3 thread use the parent session.
+* The branch icon opens T3’s working-tree status, changed files, line counts and available pull request details. Multiple sessions sharing a checkout see the same changes.
+* The globe opens a sandboxed preview. Enter a loopback URL such as `localhost:5173` and press **Load**. The address must be reachable on this Mac. Use a local forwarded port for a remote server. The URL is remembered and reloaded when the panel reopens. Credentials, query strings and fragments are excluded. Sites can block embedding.
+* **Note** creates a free-standing note. The note icon on a thread attaches one to that thread. Add checklist items, paste or drop a screenshot, or use the image button. Images are resized to at most 1400 pixels along the long edge. Notes are private to the local frontend and never sent to agents by Fleet.
+* **Usage** shows context size, processed totals when available, and provider limits and reset times reported by connected machines. Hover a token count for extra fields. Context size measures the current window. Billed tokens can differ.
+
+The canvas lives in this desktop profile’s local storage under `fleet.canvas.v1`. Rebuilding the frontend leaves the data in place. Clearing app storage can remove it. Attachments share the browser storage quota. The canvas is local to this Mac, with no cross-device sync.
+
+## Machine resources
+
+Click **Machines** or the meters on any machine to compare all connected hosts, including idle ones. T3’s host feed supplies system-wide CPU utilization, logical CPU count, and available and total RAM about every 15 seconds while Fleet is open. RAM usage is the share of total memory that T3 reports as unavailable. A dash means no current reading. Fleet drops stale samples after 35 seconds.
+
+**Monitor GPU** opts a single host into GPU sampling until you stop it or leave Fleet. It opens a dedicated T3 terminal with a unique ID and issues fixed read-only commands. It never uses an agent’s terminal. Fleet requests closure and deletion of that terminal’s T3 history when monitoring stops. No monitoring service or extra agent is installed.
+
+* On macOS, Fleet reads device utilization from IOAccelerator via ioreg.
+* On Windows, Fleet sums per-process counters for each engine and shows the busiest engine.
+* On Linux, Fleet uses the busiest GPU reported by nvidia-smi or the DRM gpu_busy_percent counter when available.
+
+GPU metrics differ by driver. An unsupported counter stays blank. For additional coding agents, check available RAM and sustained CPU load first. GPU matters most when the work involves local inference, rendering or another GPU workload.
+
+## Automatic updates
+
+The macOS LaunchAgent `local.t3code.fleet-rebuild` checks the installed T3 Code (Beta) app at login, when the app or T3 startup version changes, and every 15 minutes in case a filesystem event was missed. It exits after each check. It skips work when another frontend is selected or the installed version, build number, and app archive are unchanged.
+
+When the installation changes, the job verifies the signed application, runs the graph and canvas tests, and builds in a temporary directory. It checks the bindings, generated JavaScript syntax, and source version before swapping the build into `~/.t3/frontends/t3-fleet`. T3 watches the selected directory and can reload the workspace after a successful rebuild. The signed app is unchanged.
+
+A failed check leaves the previous frontend in place. The job retries on the next trigger. See `~/Library/Logs/local.t3code.fleet-rebuild.log` for details. T3's internal state and router APIs can change, and the automated checks cannot detect every runtime incompatibility. If a release breaks Fleet, use **View → Restore Bundled Frontend** to recover. Review `bridge.cjs` and the sidebar selectors in `fleet.js` against the new release.
+
+Run `./install-updater.sh` to install or refresh the job on this Mac. If the app moves, export the new absolute `T3_APP` path and run the installer again. The launch job is per-user. To uninstall the updater while leaving the current frontend installed, run
+
+```sh
+launchctl bootout "gui/$(id -u)/local.t3code.fleet-rebuild"
+rm "$HOME/Library/LaunchAgents/local.t3code.fleet-rebuild.plist"
+```
+
+## Graph data and tests
+
+The graph uses visible, unarchived T3 thread summaries. For live tool activity and provider-native children it subscribes to detailed projections of up to 16 active threads at once, prioritizing those with subagents, plus sessions kept on the canvas. Closing the graph releases those subscriptions. Historical coverage depends on the thread families available in the client. The old Fleet service is unused.
+
+Run `./test/rebuild.sh` to test update detection, incompatible builds and recovery against the installed desktop client in a temporary home.
+
+The optional interaction test uses fixture data in an isolated Chromium window. With Playwright Core on the Node module path and Chromium installed, run `node test/interaction.cjs`. Set `CHROMIUM` to an alternate executable if needed. No browser dependency is required to build or use Fleet.
+
+
+## License
+
+[MIT](LICENSE) covers the Fleet customizations. T3 Code and the locally generated copy of its client remain subject to their own terms.

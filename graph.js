@@ -1,0 +1,388 @@
+export const key = (env, id) => JSON.stringify([env, id]);
+const refKey = (ref) => ref && key(ref.environmentId, ref.threadId);
+const time = (date) => Date.parse(date) || 0;
+const clean = (value) =>
+  String(value ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200);
+export const live = (s) =>
+  ["Running", "Waiting", "Input", "Approval", "Limited"].includes(s);
+const rank = (s) =>
+  ["Input", "Approval", "Limited"].includes(s)
+    ? 0
+    : live(s)
+      ? 1
+      : s === "Failed"
+        ? 2
+        : 3;
+
+function state(t, status) {
+  const special = {
+    approval: "Approval",
+    input: "Input",
+    request: "Input",
+    limited: "Limited",
+    preparing: "Running",
+    working: "Running",
+    waiting: "Waiting",
+    failed: "Failed",
+  };
+  if (special[status]) return special[status];
+  return (
+    {
+      failed: "Failed",
+      cancelled: "Stopped",
+      interrupted: "Stopped",
+      rolled_back: "Stopped",
+      running: "Running",
+      queued: "Running",
+      waiting: "Waiting",
+    }[t.latestRun?.status] || (t.latestRun ? "Done" : "Idle")
+  );
+}
+function describe(item) {
+  if (!item) return "";
+  const type = item.type;
+  if (type === "command_execution") return "Running a command";
+  if (type === "file_change")
+    return "Editing " + (item.fileName?.split("/").pop() || "files");
+  if (type === "reasoning") return "Thinking…";
+  if (type === "dynamic_tool")
+    return clean(item.toolName)?.replaceAll("_", " ");
+  if (type === "web_search") return "Searching the web";
+  if (type === "assistant_message") return clean(item.text);
+  return "";
+}
+
+export function readGraph(api, projections = new Map()) {
+  const { store, machines, projects, threads, status } = api;
+  const hosts = store
+    .get(machines.environmentsAtom)
+    .filter((m) => m.isEnabled !== false)
+    .map((m) => ({
+      id: m.environmentId,
+      name: m.environmentLabel,
+      online: m.connectionState === "connected",
+    }));
+  const names = new Map(hosts.map((m) => [m.id, m.name]));
+  const labels = new Map(
+    store
+      .get(projects.projectsAtom)
+      .map((p) => [key(p.environmentId, p.id), p]),
+  );
+  const nodes = new Map();
+  for (const t of store.get(threads.visibleThreadShellsAtom)) {
+    const env = t.environmentId;
+    if (t.archivedAt || t.deletedAt || !names.has(env)) continue;
+    const id = key(env, t.id),
+      ref = { environmentId: env, threadId: t.id };
+    const projectKey = key(env, t.projectId);
+    const project = labels.get(projectKey);
+    const raw = t.source;
+    const parent = t.lineage?.parentThreadId;
+    const s = state(t, status(t));
+    const details = projections.get(id);
+    const latest = details?.visibleTurnItems?.at(-1)?.item;
+    const activity = live(s) ? describe(latest) : "";
+    nodes.set(id, {
+      id,
+      ref,
+      env,
+      host: names.get(env),
+      parent: parent ? key(env, parent) : refKey(t.delegatedFrom),
+      title: clean(t.title) || "Untitled thread",
+      project: project?.isScratch ? "" : project?.title || "",
+      projectKey,
+      cwd: t.worktreePath || project?.workspaceRoot,
+      pr:
+        t.linkedPullRequest || t.branchPullRequest || raw?.pullRequests?.at(-1),
+      provider: t.modelSelection?.instanceId || t.providerInstanceId,
+      model: clean(t.modelSelection?.model || t.providerInstanceId),
+      branch: t.branch,
+      state: s,
+      updated: time(t.updatedAt),
+      started: time(t.latestRun?.startedAt),
+      subCount: t.runningSubagentCount || 0,
+      run: t.latestRun?.runId,
+      info:
+        activity ||
+        clean(
+          raw?.lastError && s === "Failed"
+            ? raw.lastError
+            : raw?.latestVisibleMessage?.text,
+        ),
+    });
+  }
+  for (const [id, projection] of projections) {
+    const root = nodes.get(id);
+    if (!root || !projection) continue;
+    const ids = new Map();
+    for (const a of projection.subagents ?? []) {
+      const child =
+        refKey(a.remoteChild) ||
+        (a.childThreadId && key(root.env, a.childThreadId));
+      if (child && nodes.has(child)) {
+        ids.set(a.id, child);
+        if (child !== id) nodes.get(child).parent ||= id;
+      } else ids.set(a.id, key(root.env, [root.ref.threadId, a.id]));
+    }
+    for (const a of projection.subagents ?? []) {
+      const aid = ids.get(a.id);
+      if (nodes.has(aid) || (a.runId && root.run && a.runId !== root.run))
+        continue;
+      const s =
+        {
+          running: "Running",
+          pending: "Running",
+          waiting: "Waiting",
+          completed: "Done",
+          failed: "Failed",
+          idle: "Idle",
+        }[a.status] || "Stopped";
+      nodes.set(aid, {
+        ...root,
+        id: aid,
+        parent: ids.get(a.parentNodeId) || id,
+        native: true,
+        ownerNodeId: a.id,
+        title: clean(a.title || a.workflow?.name || a.prompt) || "Subagent",
+        info: clean(a.progress || a.result),
+        state: live(s) && !live(root.state) ? "Idle" : s,
+        updated: time(a.updatedAt) || root.updated,
+        started: time(a.startedAt),
+        model: clean(a.model || a.modelSelection?.model || root.model),
+        subCount: 0,
+      });
+    }
+  }
+  return { hosts, nodes };
+}
+
+export function filterGraph(
+  { hosts, nodes },
+  scope,
+  query,
+  now = Date.now(),
+  machine = "",
+  pins = new Set(),
+) {
+  const keep = new Set(),
+    matches = new Set();
+  const q = query.trim().toLowerCase();
+  const cutoff = now - (scope === "7d" ? 7 : 1) * 86400000;
+  for (const n of nodes.values()) {
+    if (machine && n.env !== machine) continue;
+    if (
+      !pins.has(n.id) &&
+      !live(n.state) &&
+      (scope === "live" || n.updated < cutoff)
+    )
+      continue;
+    if (
+      q &&
+      ![n.title, n.project, n.model, n.branch, n.host, n.info]
+        .join(" ")
+        .toLowerCase()
+        .includes(q)
+    )
+      continue;
+    matches.add(n.id);
+    for (let p = n; p && !keep.has(p.id); p = nodes.get(p.parent))
+      keep.add(p.id);
+  }
+  const visible = new Map(
+    [...keep].map((id) => [
+      id,
+      { ...nodes.get(id), children: [], context: !matches.has(id) },
+    ]),
+  );
+  const groups = hosts.map((h, i) => ({
+    ...h,
+    color: i % 4,
+    roots: [],
+    count: 0,
+  }));
+  const byEnv = new Map(groups.map((g) => [g.id, g]));
+  const links = [];
+  for (const n of visible.values()) {
+    const host = byEnv.get(n.env);
+    if (!n.context) host.count++;
+    const parent = visible.get(n.parent);
+    if (parent && parent.env !== n.env) links.push([parent, n]);
+    if (parent && parent.env === n.env && parent !== n) {
+      // Only accept a tree edge if it can't loop back via an existing ancestor.
+      let p = parent;
+      while (p && p !== n) p = p.ancestor;
+      if (!p) {
+        n.ancestor = parent;
+        parent.children.push(n);
+        continue;
+      }
+    }
+    host.roots.push(n);
+  }
+  for (const g of groups) {
+    g.roots.sort(
+      (a, b) =>
+        rank(a.state) - rank(b.state) ||
+        (live(a.state) ? a.started - b.started : b.updated - a.updated) ||
+        a.id.localeCompare(b.id),
+    );
+  }
+  const shown = groups.filter((g) => g.roots.length);
+  shown.sort(
+    (a, b) =>
+      Number(b.roots.some((n) => live(n.state))) -
+      Number(a.roots.some((n) => live(n.state))),
+  );
+  return { groups: shown, links, visible, matches: matches.size };
+}
+
+// Each column has a separate vertical bus. Nested children use the indent below their parent.
+export const HUB_HEIGHT = 108;
+export const W = 304,
+  H = 184;
+export function layout(graph) {
+  const paths = [],
+    cards = [],
+    hubs = [];
+  let x = 0,
+    height = 0;
+  const line = (d, g, active = false) =>
+    paths.push({ d, color: g.color, active });
+  const drop = (from, to, mid) =>
+    "M" +
+    from[0] +
+    " " +
+    from[1] +
+    " C" +
+    from[0] +
+    " " +
+    mid +
+    " " +
+    to[0] +
+    " " +
+    mid +
+    " " +
+    to[0] +
+    " " +
+    to[1];
+  for (const g of graph.groups) {
+    const count = g.roots.length;
+    const fan = count <= 3 && (graph.groups.length === 1 || count === 1);
+    const cols = fan
+      ? count
+      : count <= 3
+        ? 1
+        : Math.min(5, Math.ceil(Math.sqrt(count / 1.65)));
+    const width = cols * (W + 56) - (fan ? 56 : 28);
+    const cx = x + width / 2;
+    hubs.push({ ...g, x: cx, y: 0 });
+    const rows = Array(cols).fill(HUB_HEIGHT + (fan ? 82 : 52)),
+      lastJoint = Array(cols).fill(HUB_HEIGHT + 51);
+    const place = (n, left, top, depth) => {
+      Object.assign(n, { x: left, y: top, w: W - depth * 22, color: g.color });
+      cards.push(n);
+      let bottom = top + H;
+      for (const child of n.children) {
+        const y = bottom + 16;
+        const indent = depth < 5 ? 22 : 0;
+        const spine = left + indent - 11;
+        line(
+          "M" +
+            (indent ? spine : left + 10) +
+            " " +
+            (top + H) +
+            " Q" +
+            spine +
+            " " +
+            (top + H) +
+            " " +
+            spine +
+            " " +
+            (top + H + 8) +
+            " V" +
+            (y + H / 2 - 10) +
+            " q0 10 10 10 h1",
+          g,
+          live(child.state),
+        );
+        bottom = place(child, left + indent, y, Math.min(depth + 1, 5));
+      }
+      return bottom;
+    };
+    for (const n of g.roots) {
+      const col = rows.indexOf(Math.min(...rows)),
+        y = rows[col];
+      const left = x + (fan ? 0 : 28) + col * (W + 56),
+        bus = left - 24;
+      const first = y === HUB_HEIGHT + 52;
+      if (fan) {
+        n.topPort = true;
+        line(
+          drop([cx, HUB_HEIGHT], [left + W / 2, y], HUB_HEIGHT + 41),
+          g,
+          live(n.state),
+        );
+      } else {
+        if (first)
+          line(
+            drop([cx, HUB_HEIGHT], [bus, HUB_HEIGHT + 51], HUB_HEIGHT + 26),
+            g,
+          );
+        line(
+          "M" +
+            bus +
+            " " +
+            lastJoint[col] +
+            " V" +
+            (y + H / 2 - 17) +
+            " q0 17 17 17 h7",
+          g,
+          live(n.state),
+        );
+      }
+      const bottom = place(n, left, y, 0);
+      rows[col] = bottom + 24;
+      lastJoint[col] = y + H / 2 - 17;
+      height = Math.max(height, bottom);
+    }
+    if (!count) height = Math.max(height, 154);
+    x += width + 72;
+  }
+  for (const [a, b] of graph.links) {
+    const forward = a.x < b.x;
+    const start = forward ? a.x + a.w : a.x,
+      end = forward ? b.x : b.x + b.w;
+    const mid = (start + end) / 2;
+    paths.push({
+      d:
+        "M" +
+        start +
+        " " +
+        (a.y + H / 2) +
+        " C" +
+        mid +
+        " " +
+        (a.y + H / 2) +
+        " " +
+        mid +
+        " " +
+        (b.y + H / 2) +
+        " " +
+        end +
+        " " +
+        (b.y + H / 2),
+      remote: true,
+      color: a.color,
+    });
+  }
+  return {
+    width: Math.max(1, x - 72),
+    height: Math.max(1, height),
+    cards,
+    hubs,
+    paths,
+  };
+}
