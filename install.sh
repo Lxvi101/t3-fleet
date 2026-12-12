@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs t3-fleet: a read-only, live map of every agent across your t3code servers.
-#   curl -fsSL https://raw.githubusercontent.com/Lxvi101/t3-fleet/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Lxvi101/t3-fleet/legacy/install.sh | sh
 set -eu
 
 REPO="${T3_FLEET_REPO:-https://github.com/Lxvi101/t3-fleet.git}"
@@ -24,10 +24,23 @@ BUN="$(command -v bun || echo "$HOME/.bun/bin/bun")"
 # 2. App
 if [ -d "$APP_DIR/.git" ]; then
   say "Updating $APP_DIR"
-  git -C "$APP_DIR" pull --ff-only --quiet
+  # Older installs are shallow, single-branch clones of the former main.
+  # Only migrate an actual standalone checkout with a fast-forward available.
+  [ -f "$APP_DIR/src/server.ts" ] || die "Expected a standalone checkout in $APP_DIR."
+  case "$(git -C "$APP_DIR" branch --show-current)" in
+    main)
+      git -C "$APP_DIR" fetch --quiet origin refs/heads/legacy:refs/remotes/origin/legacy
+      git -C "$APP_DIR" merge-base --is-ancestor HEAD origin/legacy ||
+        die "This checkout has diverged from legacy. Review local changes first."
+      git -C "$APP_DIR" remote set-branches --add origin legacy
+      git -C "$APP_DIR" checkout -q -b legacy --track origin/legacy
+      ;;
+    legacy) git -C "$APP_DIR" pull --ff-only --quiet origin legacy ;;
+    *) die "Expected the standalone main or legacy branch in $APP_DIR." ;;
+  esac
 else
   say "Downloading t3-fleet to $APP_DIR"
-  git clone --quiet --depth 1 "$REPO" "$APP_DIR"
+  git clone --quiet --depth 1 --branch legacy "$REPO" "$APP_DIR"
 fi
 mkdir -p "$CONFIG_DIR/data" "$BIN_DIR"
 chmod 700 "$CONFIG_DIR"

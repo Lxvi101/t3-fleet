@@ -1,4 +1,8 @@
-# t3-fleet
+# T3 Fleet · Legacy standalone app
+
+**Legacy version.** The current [Fleet Canvas for T3 Code](https://github.com/Lxvi101/t3-fleet) runs inside the desktop app. Use this branch only for the separate dashboard and its background service.
+
+If you installed the standalone version before the branch change, run the installer below once to switch its checkout from `main` to `legacy`. Future `t3-fleet update` calls follow this branch.
 
 A live map of every agent across all your [T3 Code](https://github.com/pingdotgg/t3code) machines. It shows
 which agents are running, what each one is doing right now, the subagents it spawned, which ones need you,
@@ -9,7 +13,7 @@ It is **read-only** and runs **beside** T3 Code. It never modifies T3 Code, need
 keeps working as T3 Code updates.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Lxvi101/t3-fleet/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Lxvi101/t3-fleet/legacy/install.sh | sh
 ```
 
 The installer installs Bun if needed and connects to the T3 Code server on this machine with a read-only

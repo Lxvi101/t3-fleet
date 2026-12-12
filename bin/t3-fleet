@@ -27,7 +27,7 @@ Usage: t3-fleet <command>
   status                       Is the service running?
   logs                         Follow the service log
   run                          Run in the foreground (no service)
-  update                       Pull the latest version and restart
+  update                       Pull the legacy branch and restart
   uninstall                    Remove the service and app (keeps $CONFIG_DIR)
 USAGE
 }
@@ -82,7 +82,7 @@ case "$cmd" in
   start | stop | restart | status) svc "$cmd" ;;
   logs) tail -n 50 -f "$CONFIG_DIR/data/fleet.log" ;;
   run) cd "$APP_DIR" && exec "$BUN" src/server.ts ;;
-  update) git -C "$APP_DIR" pull --ff-only && svc restart && echo "Updated to $(git -C "$APP_DIR" rev-parse --short HEAD)." ;;
+  update) git -C "$APP_DIR" pull --ff-only origin legacy && svc restart && echo "Updated to $(git -C "$APP_DIR" rev-parse --short HEAD)." ;;
   uninstall)
     svc stop || true
     case "$(uname -s)" in Linux) systemctl --user disable t3-fleet 2>/dev/null || true ;; esac
