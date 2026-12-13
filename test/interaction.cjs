@@ -3,13 +3,14 @@ const path = require("path"),
   assert = require("node:assert/strict");
 const src = path.resolve(__dirname, "..");
 const shell = `<html><head><meta charset='utf-8'><link rel="stylesheet" href="/fleet.css"></head><body>
-<div id="root"><div data-sidebar="footer"><ul data-sidebar="menu"><li><button data-sidebar="menu-button" data-size="icon">Settings</button></li><li class="ml-auto"></li></ul></div></div>
+<div id="root"><main data-slot="sidebar-inset" style="position:fixed;left:240px;top:0;right:0;bottom:0;background:#222;color:#eee"><p>Thread view</p><textarea aria-label="Composer"></textarea></main><div data-sidebar="footer"><ul data-sidebar="menu"><li><button data-sidebar="menu-button" data-size="icon">Settings</button></li><li class="ml-auto"></li></ul></div></div>
 <script type="module">
 import {install} from "./fleet.js";
 const hosts=['A','B'].map((id,i)=>({environmentId:id,environmentLabel:i?'Build server':'MacBook Pro',connectionState:'connected'}));
 const names=['Improve the card layout','Compare spacing across screens','Audit the sync service','Index local workspaces','Profile the new dashboard','Update customer pages'];
 const rows=names.map((title,i)=>({id:String(i),title,source:{latestVisibleMessage:{text:"Checking the latest changes in the build."}},environmentId:i<3?'A':'B',projectId:0,modelSelection:{model:'gpt-6.3-astra'},updatedAt:new Date().toISOString(),latestRun:{status:'running'},lineage:{parentThreadId:i===1?'0':null}}));
-window.notify=new Set();
+rows.push({id:'6',title:'Write release notes',source:{latestVisibleMessage:{text:"Done."}},environmentId:'A',projectId:0,modelSelection:{model:'gpt-6.3-astra'},updatedAt:new Date().toISOString(),latestRun:{status:'completed'},lineage:{}});
+window.notify=new Set();window.navs=[];
 hosts.push({environmentId:'C',environmentLabel:'Idle server',connectionState:'connected'});
 const load=window.load={_tag:'Success',timestamp:Date.now(),value:{cpuCount:10,cpuUtilization:0.36,totalMemoryBytes:16*2**30,availableMemoryBytes:7*2**30}};
 rows[2].hasPendingUserInput=true;
@@ -39,7 +40,7 @@ install({
   loadBrowser:async()=>({access:async()=>({}),painter:(canvas,ready)=>({paint:ready,stop:()=>{}}),
     connect:(input,handlers)=>{window.feed=input;window.feeds++;handlers.onFrame();return {stop:()=>window.feeds--}}}),
   aggregateUsage,
-store:{get:a=>a,subscribe:(a,fn)=>{const listener=()=>fn();notify.add(listener);return ()=>notify.delete(listener)}},projects:{projectsAtom:[{environmentId:'A',id:0,title:'T3 Code',workspaceRoot:'/example'}]},machines:{environmentsAtom:hosts},threads:{visibleThreadShellsAtom:rows},config:{usageSummary:q=>{reports.push(q);return q.environmentId==="C"?{_tag:"Failure"}:{_tag:"Success",value:{sources:[{status:"ok"}]}}},liveHostResources:()=>load,configValueAtom:()=>({settings:{enableDeviceSupport:true},providers:[{instanceId:'Codex',usageLimits:{windows:[{label:'Weekly',usedPercent:35}]}}]})},git:{status:()=>({_tag:'Success',value:{refName:'main',pr:{number:125,state:'open',title:'Feature'},workingTree:{files:[{path:'src/board.ts',insertions:9,deletions:1}],insertions:9,deletions:1}}})},detail:{threadAtom:({threadId})=>({projection:{providerThreads:[{id:threadId,contextUsage:{usedTokens:24000,maxTokens:128000}}],visibleTurnItems:[{item:{type:'command_execution',input:'echo '+threadId,output:'output for '+threadId}}]}})},status:t=>t.hasPendingUserInput?'input':t.id==='3'?'limited':'working',router:{navigate:r=>window.destination=r.params}});
+store:{get:a=>a,subscribe:(a,fn)=>{const listener=()=>fn();notify.add(listener);return ()=>notify.delete(listener)}},projects:{projectsAtom:[{environmentId:'A',id:0,title:'T3 Code',workspaceRoot:'/example'},...Array.from({length:10},(_,i)=>({environmentId:'B',id:'r'+i,title:'Repo '+(i+1),workspaceRoot:'/srv/repo-'+(i+1)}))]},machines:{environmentsAtom:hosts},threads:{visibleThreadShellsAtom:rows},config:{usageSummary:q=>{reports.push(q);return q.environmentId==="C"?{_tag:"Failure"}:{_tag:"Success",value:{sources:[{status:"ok"}]}}},liveHostResources:()=>load,configValueAtom:()=>({settings:{enableDeviceSupport:true},providers:[{instanceId:'Codex',usageLimits:{windows:[{label:'Weekly',usedPercent:35}]}}]})},git:{status:()=>({_tag:'Success',value:{refName:'main',pr:{number:125,state:'open',title:'Feature'},workingTree:{files:[{path:'src/board.ts',insertions:9,deletions:1}],insertions:9,deletions:1}}})},detail:{threadAtom:({threadId})=>({projection:{providerThreads:[{id:threadId,contextUsage:{usedTokens:24000,maxTokens:128000}}],visibleTurnItems:[{item:{type:'command_execution',input:'echo '+threadId,output:'output for '+threadId}}]}})},status:t=>t.hasPendingUserInput?'input':t.id==='3'?'limited':t.id==='6'?'idle':'working',router:{state:{location:{href:'/start'}},navigate:r=>{navs.push(r);if(r.params)window.destination=r.params}}});
 window.rows=rows;
 </script></body></html>`;
 (async () => {
@@ -226,7 +227,7 @@ window.rows=rows;
     assert.equal(await page.locator(".pop").count(), 0);
     assert.equal(await page.locator("dialog[open]").count(), 1);
     await root.getByLabel("Git changes").click();
-    await page.mouse.click(640, 900);
+    await page.mouse.click(40, 600); // empty canvas
     assert.equal(await page.locator(".pop").count(), 0);
     assert.deepEqual(await layout(), still);
     await snap("popover");
@@ -234,13 +235,54 @@ window.rows=rows;
     // Right-click the canvas to add a terminal exactly where you clicked.
     await page.mouse.click(1100, 500, { button: "right" });
     await page.getByRole("menuitem", { name: "Note" }).waitFor();
-    await page.getByRole("menuitem", { name: "Terminal" }).hover();
-    await page.locator(".ctx.sub .ctx-head").first().waitFor();
-    assert.deepEqual(
-      await page.locator(".ctx.sub .ctx-head").allTextContents(),
-      ["MacBook Pro", "Build server", "Idle server"],
+    const terminalRow = page.getByRole("menuitem", { name: "Terminal" });
+    await terminalRow.hover();
+    const machines = page.locator(".ctx.sub").first();
+    await machines.waitFor();
+    assert.deepEqual(await machines.locator("button span").allTextContents(), [
+      "MacBook Pro",
+      "Build server",
+      "Idle server",
+    ]);
+    // Safe triangle: heading diagonally for the submenu across "Fit graph"
+    // keeps it open. Resting on "Fit graph" then switches.
+    const tr = await terminalRow.boundingBox(),
+      fitRow = await page.getByRole("menuitem", { name: "Fit graph" }).boundingBox();
+    const left = (await machines.boundingBox()).x < tr.x;
+    await page.mouse.move(left ? tr.x + 40 : tr.x + tr.width - 40, tr.y + tr.height / 2);
+    await page.mouse.move(
+      left ? fitRow.x + 6 : fitRow.x + fitRow.width - 6,
+      fitRow.y + fitRow.height / 2,
+      { steps: 8 },
     );
-    await page.locator(".ctx.sub").getByRole("menuitem", { name: "T3 Code" }).click();
+    assert.equal(await page.locator(".ctx.sub").count(), 1);
+    assert.equal(await terminalRow.getAttribute("aria-expanded"), "true");
+    await page.waitForTimeout(450);
+    assert.equal(await page.locator(".ctx.sub").count(), 0);
+    // Long project lists scroll inside the menu and can be filtered by typing.
+    await terminalRow.hover();
+    await machines.getByRole("menuitem", { name: "Build server" }).hover();
+    const repos = page.locator(".ctx.sub").nth(1);
+    await repos.getByRole("menuitem", { name: "Repo 10" }).waitFor();
+    await repos.hover();
+    await page.mouse.wheel(0, 200);
+    assert.equal(await page.locator(".ctx:not([hidden])").count(), 3);
+    await page.keyboard.type("7");
+    assert.equal(await repos.getByLabel(/Filter Build server/).inputValue(), "7");
+    assert.deepEqual(await repos.locator("button:visible span").allTextContents(), ["Repo 7"]);
+    await page.keyboard.press("Enter");
+    const repoShell = page.locator(".board .tile.shell");
+    await repoShell.waitFor();
+    assert.equal(await page.evaluate(() => attached.at(-1).cwd), "/srv/repo-7");
+    page.once("dialog", (d) => d.accept());
+    await repoShell.getByLabel("End terminal").click();
+    await repoShell.waitFor({ state: "detached" });
+    // Keyboard: open the menu, walk into Terminal ▸ MacBook Pro ▸ T3 Code.
+    await page.mouse.click(1100, 500, { button: "right" });
+    await page.getByRole("menuitem", { name: "Note" }).waitFor();
+    await page.getByRole("menuitem", { name: "Terminal" }).hover();
+    await machines.getByRole("menuitem", { name: "MacBook Pro" }).hover();
+    await page.locator(".ctx.sub").nth(1).getByRole("menuitem", { name: "T3 Code" }).click();
     const term = page.locator(".board .tile.shell");
     await term.getByText("fleet$").waitFor();
     assert.equal(await page.locator(".ctx:not([hidden])").count(), 0);
@@ -263,18 +305,20 @@ window.rows=rows;
     assert.equal(await page.locator(".tile.shell.expanded").count(), 0);
     assert.equal(await term.count(), 1);
     await snap("terminal-node");
-    // Reopening Fleet reattaches to the same term.
+    // Reopening Fleet reattaches to the same shell.
     await page.getByLabel("Back to T3 Code").click();
     await page.getByLabel("Fleet", { exact: true }).click();
     await term.getByText("fleet$").waitFor();
     const again = await page.evaluate(() => attached.at(-1));
     assert.equal(again.threadId, attach.threadId);
-    assert.equal(await page.evaluate(() => calls.filter(([op]) => op === "close").length), 0);
+    // Only the Repo 7 terminal ended above. This one was just detached.
+    assert.equal(await page.evaluate(() => calls.filter(([op]) => op === "close").length), 1);
 
     // Right-click a card for its actions.
     await root.click({ button: "right", position: { x: 120, y: 60 } });
     await page.getByRole("menuitem", { name: /Terminal here/ }).waitFor();
-    await page.getByRole("menuitem", { name: "Open thread" }).waitFor();
+    await page.getByRole("menuitem", { name: "Quick view" }).waitFor();
+    await page.getByRole("menuitem", { name: "Open in T3 Code" }).waitFor();
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Escape");
     assert.equal(await page.locator(".ctx:not([hidden])").count(), 0);
@@ -283,7 +327,7 @@ window.rows=rows;
     page.once("dialog", (d) => d.accept());
     await term.getByLabel("End terminal").click();
     assert.equal(await term.count(), 0);
-    assert.equal(await page.evaluate(() => calls.filter(([op]) => op === "close").length), 1);
+    assert.equal(await page.evaluate(() => calls.filter(([op]) => op === "close").length), 2);
     assert.deepEqual(await layout(), still);
     await root.getByLabel("Session output").click();
     await page.getByText("output for 0", { exact: false }).waitFor();
@@ -392,12 +436,61 @@ window.rows=rows;
       rows[3].hasPendingApprovals = true;
       notify.forEach((f) => f());
     });
+    // The shelf lists open threads that aren't on the canvas.
+    const chip = page.locator(".shelf .chip", { hasText: "Write release notes" });
+    await chip.waitFor();
+    await page.locator(".shelf-toggle").click();
+    assert.equal(await chip.count(), 0);
+    assert.equal(await page.locator(".shelf-toggle span").textContent(), "1 open");
+    await page.locator(".shelf-toggle").click();
+    await chip.waitFor();
+    // Click: quick view of T3's own thread view, Fleet stays open behind it.
+    // Chrome may report a removed inline style as "". Both mean no style.
+    const rootStyle = () =>
+      page.evaluate(() => document.getElementById("root").getAttribute("style") || "");
+    const originalStyle = await rootStyle();
+    await chip.click();
+    const frame = page.locator(".peek-frame");
+    await frame.getByText("Write release notes").waitFor();
+    assert.deepEqual(await page.evaluate(() => window.destination), {
+      environmentId: "A",
+      threadId: "6",
+    });
+    await page.waitForFunction(() => /scale/.test(document.getElementById("root").style.transform));
+    assert.equal(await page.evaluate(() => document.querySelector("#t3-fleet").matches(":modal")), false);
+    await page.getByLabel("Composer").fill("Quick reply"); // usable through the window
+    assert.equal(await page.getByLabel("Composer").inputValue(), "Quick reply");
+    await snap("quick-view");
+    await page.mouse.click(20, 500); // click outside
+    assert.equal(await frame.isVisible(), false);
+    assert.equal(await rootStyle(), originalStyle);
+    assert.equal(await page.evaluate(() => navs.at(-1).href), "/start");
+    assert.equal(await page.evaluate(() => document.querySelector("#t3-fleet").matches(":modal")), true);
+    assert.equal(await page.locator(".node").count() > 0, true);
+    // Drag from the shelf onto the canvas to place the thread there.
+    const cb = await chip.boundingBox();
+    await page.mouse.move(cb.x + cb.width / 2, cb.y + cb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(640, 420, { steps: 12 });
+    await page.mouse.up();
+    const placed = page.locator(".node", { hasText: "Write release notes" });
+    await placed.waitFor();
+    assert.equal(await chip.count(), 0);
+    const pb = await placed.boundingBox();
+    assert.ok(Math.abs(pb.x + pb.width / 2 - 640) < 30 && Math.abs(pb.y - 420) < 60);
+    await snap("shelf");
+
     await page.locator(".summary button").click();
     await page.locator(".requests").getByText("Index local workspaces").click();
     assert.deepEqual(await page.evaluate(() => window.destination), {
       environmentId: "B",
       threadId: "3",
     });
+    await frame.waitFor();
+    // Open makes it the main view and leaves Fleet.
+    await frame.getByTitle("Open in T3 Code").click();
+    assert.equal(await page.locator("dialog[open]").count(), 0);
+    assert.equal(await rootStyle(), originalStyle);
     await page.waitForFunction(() => window.notify.size === 0);
     console.log(
       "graph + live update + search + parent + zoom + navigation + cleanup passed",

@@ -1,4 +1,4 @@
-import { readGraph, filterGraph, live, key, H } from "./graph.js";
+import { readGraph, filterGraph, live, key, H, W } from "./graph.js";
 
 import {
   arrange,
@@ -39,6 +39,7 @@ const paths = {
   groups:
     '<path d="M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6"/><path d="M8 9h8v6H8z"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  shelf: '<rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 10h10M9 6h6"/>',
   usage: '<path d="M4 19V9m5 10V5m6 14v-7m5 7V3"/>',
   expand: '<path d="m6 9 6 6 6-6"/>',
   fleet:
@@ -147,6 +148,7 @@ export function install(api) {
   dialog.id = "t3-fleet";
   dialog.dataset.fleetGraph = "";
   dialog.setAttribute("aria-label", "Fleet graph");
+  dialog.tabIndex = -1;
   document.body.append(dialog);
   dialog.innerHTML = `
     <div class="board"></div>
@@ -170,7 +172,10 @@ export function install(api) {
     <div class="pop-scrim" hidden></div>
     <div class="notice" role="status" hidden></div>
     <div class="empty" hidden><strong></strong><button data-action="recent">Show last 24 hours</button></div>
+    <div class="peek-scrim" hidden></div>
+    <section class="peek-frame" hidden aria-label="Quick view"><div class="peek-bar"><i class="peek-dot"></i><strong></strong><small></small><button data-action="peekOpen" title="Open in T3 Code">${svg("jump")}<span>Open</span></button>${button("peekClose", "close", "Close quick view")}</div></section>
     <footer><span class="summary"></span>
+      <div class="shelf"><button class="shelf-toggle" data-action="shelf" aria-expanded="true">${svg("shelf")}<span></span></button><div class="shelf-list" role="list" aria-label="Open threads not on the canvas"></div></div>
       <div class="tools">${button("minus", "minus", "Zoom out")}<button data-action="reset" title="Actual size">100%</button>${button("plus", "plus", "Zoom in")}<b></b>${button("fit", "fit", "Fit graph (F)")}</div>
     </footer>`;
   const $ = (s) => dialog.querySelector(s),
@@ -456,11 +461,8 @@ export function install(api) {
           e.target.closest("button")?.dataset.thread,
         );
         if (n?.attention) {
-          dialog.close();
-          void router.navigate({
-            to: "/$environmentId/$threadId",
-            params: n.ref,
-          });
+          $(".attention").hidden = true;
+          openPeek(n);
         }
       };
       monitor.sync(graph.hosts);
@@ -476,6 +478,7 @@ export function install(api) {
         online,
       );
       drawSurface(graph, projections, online);
+      drawShelf(graph, online);
       if ($(".quota").hidden) usagePanelView.close();
       else
         update(
@@ -827,24 +830,117 @@ export function install(api) {
   }
 
   // Right-click menu. Canvas: add notes, previews and terminals. Card: the
-  // card's actions, plus a terminal in the thread's folder.
+  // card's actions, plus a terminal in the thread's folder. Submenus nest,
+  // scroll and use a safe triangle: moving toward an open submenu never
+  // switches it, even across other rows.
   const menu = document.createElement("div");
   menu.className = "ctx";
   menu.setAttribute("role", "menu");
+  menu.tabIndex = -1;
   menu.hidden = true;
   dialog.append(menu);
-  let sub = null;
-  function closeSub() {
-    sub?.anchor.setAttribute("aria-expanded", "false");
-    sub?.remove();
-    sub = null;
+  const levels = [menu]; // levels[i + 1] was opened from a row in levels[i]
+  const aim = { prev: null, p: null, timer: 0 };
+  const rowsOf = (list) => [
+    ...list.querySelectorAll(
+      ':scope > button:not([hidden]):not([aria-disabled="true"])',
+    ),
+  ];
+  function closeFrom(depth) {
+    while (levels.length > Math.max(1, depth)) {
+      const el = levels.pop();
+      el.anchor?.setAttribute("aria-expanded", "false");
+      if (el.contains(document.activeElement)) levels.at(-1).focus();
+      el.remove();
+    }
   }
   function closeMenu() {
-    closeSub();
+    clearTimeout(aim.timer);
+    if (menu.hidden) return;
+    const focused = levels.some((l) => l.contains(document.activeElement));
+    closeFrom(1);
     menu.hidden = true;
     menu.replaceChildren();
+    aim.p = aim.prev = null;
+    if (focused) dialog.focus({ preventScroll: true });
   }
-  function fill(list, items) {
+  function setHot(list, row) {
+    for (const b of list.querySelectorAll(":scope > button.hot"))
+      if (b !== row) b.classList.remove("hot");
+    row?.classList.add("hot");
+  }
+  // The last pointer step stays inside the triangle from the previous
+  // position to the near edge of the open submenu.
+  function aiming(child) {
+    const { prev, p } = aim;
+    if (!prev || !p) return false;
+    const r = child.getBoundingClientRect(),
+      pad = 8,
+      x0 = child.side === "left" ? r.right : r.left;
+    if (child.side === "left" ? prev.x <= x0 : prev.x >= x0) return false;
+    const a = prev,
+      b = { x: x0, y: r.top - pad },
+      c = { x: x0, y: r.bottom + pad };
+    const cross = (p1, p2, p3) =>
+      (p1.x - p3.x) * (p2.y - p3.y) - (p2.x - p3.x) * (p1.y - p3.y);
+    const d1 = cross(p, a, b),
+      d2 = cross(p, b, c),
+      d3 = cross(p, c, a);
+    return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+  }
+  function activate(row) {
+    clearTimeout(aim.timer);
+    const depth = levels.indexOf(row.parentElement);
+    if (depth < 0) return;
+    setHot(levels[depth], row);
+    if (row.items && row.getAttribute("aria-disabled") !== "true")
+      return openSub(row, depth);
+    closeFrom(depth + 1);
+  }
+  function hover(row) {
+    const depth = levels.indexOf(row.parentElement),
+      child = levels[depth + 1];
+    if (child && child.anchor !== row && aiming(child)) {
+      // Heading for the open submenu. Switch only if the pointer rests here.
+      clearTimeout(aim.timer);
+      aim.timer = setTimeout(() => activate(row), 300);
+      return;
+    }
+    if (row.getAttribute("aria-disabled") === "true") {
+      setHot(levels[depth], null);
+      if (!child || child.anchor !== row) closeFrom(depth + 1);
+      return;
+    }
+    activate(row);
+  }
+  dialog.addEventListener("pointermove", (e) => {
+    if (menu.hidden) return;
+    aim.prev = aim.p;
+    aim.p = { x: e.clientX, y: e.clientY };
+    const row = e.target.closest(".ctx > button");
+    if (row) hover(row);
+    else if (levels.includes(e.target.closest(".ctx")))
+      clearTimeout(aim.timer);
+  });
+  function filterRows(list, input) {
+    const q = input.value.trim().toLowerCase();
+    for (const el of list.querySelectorAll(":scope > button"))
+      el.hidden = !!q && !el.textContent.toLowerCase().includes(q);
+    for (const el of list.querySelectorAll(":scope > hr, :scope > .ctx-head"))
+      el.hidden = !!q;
+    setHot(list, rowsOf(list)[0]);
+  }
+  function fill(list, items, filter) {
+    if (filter) {
+      const input = document.createElement("input");
+      input.className = "ctx-filter";
+      input.placeholder = "Filter…";
+      input.setAttribute("aria-label", filter);
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.oninput = () => filterRows(list, input);
+      list.append(input);
+    }
     for (const it of items) {
       if (it === "-") {
         list.append(document.createElement("hr"));
@@ -859,27 +955,31 @@ export function install(api) {
       }
       const b = document.createElement("button");
       b.type = "button";
+      b.tabIndex = -1;
       b.setAttribute(
         "role",
         it.checked == null ? "menuitem" : "menuitemcheckbox",
       );
       if (it.checked != null) b.setAttribute("aria-checked", String(it.checked));
+      if (it.disabled) b.setAttribute("aria-disabled", "true");
       b.innerHTML = `${it.icon ? svg(it.icon) : "<i></i>"}<span>${esc(it.label)}</span>${it.hint ? `<small>${esc(it.hint)}</small>` : ""}${it.items ? svg("chevron") : ""}`;
-      b.disabled = !!it.disabled;
       if (it.items) {
-        b.dataset.sub = "";
+        b.items = it.items;
+        b.filter = it.filter;
         b.setAttribute("aria-haspopup", "menu");
         b.setAttribute("aria-expanded", "false");
-        b.onmouseenter = b.onclick = () => openSub(b, it.items);
-      } else {
-        b.onmouseenter = () => {
-          if (list === menu) closeSub();
-        };
-        b.onclick = () => {
+      }
+      b.onclick = (e) => {
+        if (it.disabled) return;
+        if (!it.items) {
           closeMenu();
           it.run();
-        };
-      }
+          return;
+        }
+        const sub = activate(b);
+        // From the keyboard, continue into the submenu.
+        if (e.detail === 0) enter(sub);
+      };
       list.append(b);
     }
   }
@@ -890,82 +990,126 @@ export function install(api) {
       Math.max(8, Math.min(left, W - el.offsetWidth - 8)) + "px";
     el.style.top = Math.max(8, Math.min(top, Ht - el.offsetHeight - 8)) + "px";
   }
-  function openSub(anchor, items) {
-    if (sub?.anchor === anchor || anchor.disabled) return;
-    closeSub();
-    sub = document.createElement("div");
-    sub.className = "ctx sub";
-    sub.setAttribute("role", "menu");
-    sub.anchor = anchor;
-    fill(sub, items);
-    dialog.append(sub);
-    const r = anchor.getBoundingClientRect();
-    let left = r.right + 4;
-    if (left + sub.offsetWidth > dialog.clientWidth - 8)
-      left = r.left - sub.offsetWidth - 4;
-    position(sub, left, r.top - 5);
+  function openSub(anchor, depth) {
+    if (levels[depth + 1]?.anchor === anchor) return levels[depth + 1];
+    closeFrom(depth + 1);
+    const el = document.createElement("div");
+    el.className = "ctx sub";
+    el.setAttribute("role", "menu");
+    el.tabIndex = -1;
+    el.anchor = anchor;
+    fill(el, anchor.items, anchor.filter);
+    dialog.append(el);
+    levels.push(el);
+    const parent = levels[depth].getBoundingClientRect(),
+      r = anchor.getBoundingClientRect();
+    let left = parent.right + 3;
+    el.side = "right";
+    if (left + el.offsetWidth > dialog.clientWidth - 8) {
+      left = parent.left - el.offsetWidth - 3;
+      el.side = "left";
+    }
+    position(el, left, r.top - 6);
     anchor.setAttribute("aria-expanded", "true");
+    return el;
+  }
+  function enter(list) {
+    if (!list) return;
+    const input = list.querySelector(":scope > .ctx-filter");
+    if (input) input.focus({ preventScroll: true });
+    else rowsOf(list)[0]?.focus({ preventScroll: true });
+    setHot(list, rowsOf(list)[0]);
   }
   function openMenu(left, top, items) {
     closeMenu();
     fill(menu, items);
     menu.hidden = false;
     position(menu, left, top);
-    menu.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
+    menu.focus({ preventScroll: true });
   }
   function menuKeys(e) {
-    const list = sub?.contains(document.activeElement) ? sub : menu,
-      items = [...list.querySelectorAll("button:not(:disabled)")],
-      i = items.indexOf(document.activeElement),
-      active = document.activeElement;
+    const active = document.activeElement;
+    let depth = levels.findIndex((l) => l.contains(active));
+    if (depth < 0) depth = 0;
+    const list = levels[depth],
+      rows = rowsOf(list),
+      typing = active?.classList.contains("ctx-filter");
+    const current = active?.parentElement === list && active.matches("button")
+      ? active
+      : list.querySelector(":scope > button.hot:not([hidden])");
+    const i = rows.indexOf(current);
+    const back = () => {
+      const anchor = list.anchor;
+      closeFrom(depth);
+      anchor.focus({ preventScroll: true });
+      setHot(levels[depth - 1], anchor);
+    };
     if (e.key === "Escape") {
       e.preventDefault();
-      if (list === sub) {
-        const anchor = sub.anchor;
-        closeSub();
-        anchor.focus();
-      } else closeMenu();
+      if (depth > 0) back();
+      else closeMenu();
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
+      if (!rows.length) return;
       const step = e.key === "ArrowDown" ? 1 : -1;
-      items[(i + step + items.length) % items.length]?.focus();
-    } else if (e.key === "ArrowRight" && active?.dataset.sub != null) {
+      const next =
+        rows[i < 0 ? (step > 0 ? 0 : rows.length - 1) : (i + step + rows.length) % rows.length];
+      next.focus({ preventScroll: true });
+      next.scrollIntoView({ block: "nearest" });
+      setHot(list, next);
+      if (levels[depth + 1]?.anchor !== next) closeFrom(depth + 1);
+    } else if (e.key === "ArrowRight" && !typing && current?.items) {
       e.preventDefault();
-      active.click();
-      sub?.querySelector("button:not(:disabled)")?.focus();
-    } else if (e.key === "ArrowLeft" && list === sub) {
+      enter(activate(current));
+    } else if (e.key === "ArrowLeft" && depth > 0 && !(typing && active.value)) {
       e.preventDefault();
-      const anchor = sub.anchor;
-      closeSub();
-      anchor.focus();
+      back();
+    } else if (e.key === "Enter" || (e.key === " " && !typing)) {
+      if (active === current) return; // the focused button handles it
+      e.preventDefault();
+      current?.click();
     } else if (e.key === "Tab") e.preventDefault();
+    else if (!typing && e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      // Type to filter the deepest list that has a filter.
+      const input = [...levels].reverse().map((l) => l.querySelector(":scope > .ctx-filter")).find(Boolean);
+      if (!input) return;
+      e.preventDefault();
+      input.focus({ preventScroll: true });
+      input.value += e.key;
+      input.dispatchEvent(new Event("input"));
+    }
   }
   function terminalChoices(at) {
-    const items = [],
-      all = store.get(projects.projectsAtom);
-    for (const h of hostsNow.filter((h) => h.online)) {
-      items.push({ heading: h.name });
+    const all = store.get(projects.projectsAtom);
+    return hostsNow.map((h) => {
       const roots = all
         .filter((p) => p.environmentId === h.id && p.workspaceRoot)
-        .sort((a, b) => String(a.title).localeCompare(String(b.title)))
-        .slice(0, 8);
-      for (const p of roots) {
+        .sort((a, b) => String(a.title).localeCompare(String(b.title)));
+      const root = rootOf(h.id);
+      const items = roots.map((p) => {
         const name = p.title || folderName(p.workspaceRoot);
-        items.push({
+        return {
           label: name,
           icon: "folder",
           run: () => addShell(h.id, p.workspaceRoot, h.name + " · " + name, at),
-        });
-      }
-      const root = rootOf(h.id);
+        };
+      });
+      if (items.length) items.push("-");
       items.push({
         label: "System root",
         hint: root,
         icon: "computer",
         run: () => addShell(h.id, root, h.name + " · " + root, at),
       });
-    }
-    return items;
+      return {
+        label: h.name,
+        icon: /book|laptop/i.test(h.name) ? "laptop" : "computer",
+        hint: h.online ? "" : "Offline",
+        disabled: !h.online,
+        items,
+        filter: roots.length > 7 ? "Filter " + h.name + " projects" : null,
+      };
+    });
   }
   function canvasMenu(at) {
     const shells = canShell(api) && hostsNow.some((h) => h.online);
@@ -999,10 +1143,11 @@ export function install(api) {
       press = (a) => () => control(a)?.click();
     const online = hostsNow.some((h) => h.id === n.env && h.online);
     const items = [
+      { label: "Quick view", icon: "preview", run: () => openPeek(n) },
       {
-        label: n.native ? "Open parent thread" : "Open thread",
+        label: n.native ? "Open parent thread" : "Open in T3 Code",
         icon: "jump",
-        run: () => el.querySelector("strong").click(),
+        run: () => openFull(n),
       },
       {
         label: state.pins[n.id] ? "Unpin" : "Pin to canvas",
@@ -1069,6 +1214,243 @@ export function install(api) {
     openMenu(e.clientX, e.clientY, items);
   });
   window.addEventListener("blur", () => closeMenu());
+
+  // Quick view: T3's own thread view in a window over the canvas, like Little
+  // Arc. Fleet steps out of the top layer, T3's main column is scaled into a
+  // framed window, and a click outside puts everything back. Open keeps the
+  // thread as the main view.
+  let peek = null;
+  const appRoot = () => document.getElementById("root");
+  function openFull(n) {
+    endPeek();
+    dialog.close();
+    void router.navigate({ to: "/$environmentId/$threadId", params: n.ref });
+  }
+  function openPeek(n) {
+    closeMenu();
+    closePanel();
+    if (!peek) {
+      const root = appRoot();
+      peek = {
+        back: router.state?.location?.href,
+        style: root?.getAttribute("style"),
+      };
+      dialog.close();
+      dialog.show();
+      dialog.classList.add("peeking");
+      $(".peek-scrim").hidden = $(".peek-frame").hidden = false;
+    }
+    peek.id = n.id;
+    peek.title = n.title;
+    const bar = $(".peek-bar");
+    bar.querySelector("strong").textContent = n.title;
+    bar.querySelector("small").textContent = [n.host, n.project]
+      .filter(Boolean)
+      .join(" · ");
+    bar.dataset.state = n.state;
+    void router.navigate({
+      to: "/$environmentId/$threadId",
+      params: n.ref,
+      replace: true,
+    });
+    requestAnimationFrame(layoutPeek);
+  }
+  function layoutPeek() {
+    const root = appRoot();
+    if (!peek || !root) return;
+    root.style.transform = root.style.clipPath = "";
+    const box = root.getBoundingClientRect(),
+      main =
+        document.querySelector('[data-slot="sidebar-inset"]') || root;
+    const r = main.getBoundingClientRect();
+    const Wv = dialog.clientWidth,
+      Hv = dialog.clientHeight,
+      head = 46,
+      margin = 26;
+    // The conversation column, at most 1000px of T3's main area.
+    const cw = Math.min(r.width, 1000),
+      cl = r.left + (r.width - cw) / 2;
+    const s = Math.min(1, (Hv - 2 * margin - head) / r.height, (Wv * 0.94) / cw);
+    const bw = cw * s,
+      bh = r.height * s,
+      bx = (Wv - bw) / 2,
+      by = (Hv - bh - head) / 2 + head;
+    Object.assign(root.style, {
+      position: "relative",
+      zIndex: "2",
+      transformOrigin: "0 0",
+      transform: `translate(${bx - cl * s}px, ${by - r.top * s}px) scale(${s})`,
+      clipPath: `inset(${r.top - box.top}px ${box.right - cl - cw}px ${box.bottom - r.bottom}px ${cl - box.left}px round 0 0 ${14 / s}px ${14 / s}px)`,
+    });
+    Object.assign($(".peek-frame").style, {
+      left: bx + "px",
+      top: by - head + "px",
+      width: bw + "px",
+      height: bh + head + "px",
+    });
+  }
+  // Put T3's view back where it was. Fleet's own state is untouched.
+  function endPeek() {
+    if (!peek) return;
+    const root = appRoot();
+    if (root) {
+      if (peek.style == null) root.removeAttribute("style");
+      else root.setAttribute("style", peek.style);
+    }
+    dialog.classList.remove("peeking");
+    $(".peek-scrim").hidden = $(".peek-frame").hidden = true;
+    const back = peek.back;
+    peek = null;
+    return back;
+  }
+  function closePeek(open = false) {
+    if (!peek) return;
+    if (open) {
+      endPeek();
+      dialog.close();
+      return;
+    }
+    const back = endPeek();
+    try {
+      if (back) void router.navigate({ href: back, replace: true });
+    } catch {}
+    dialog.close();
+    dialog.showModal();
+    queue();
+  }
+  window.addEventListener("resize", () => peek && layoutPeek());
+  // Escape outside a text field closes the quick view, after T3 had its turn.
+  document.addEventListener("keydown", (e) => {
+    if (
+      peek &&
+      e.key === "Escape" &&
+      !e.defaultPrevented &&
+      !e.target.closest?.(
+        "input,textarea,select,[contenteditable],[role=dialog],[role=menu],[role=listbox]",
+      )
+    )
+      closePeek();
+  });
+  $(".peek-scrim").addEventListener("click", () => closePeek());
+
+  // Shelf: open threads that aren't on the canvas. Click for a quick view,
+  // or drag one onto the canvas to place it there.
+  let shelfRows = new Map();
+  function drawShelf(graph, online) {
+    const shelf = $(".shelf"),
+      hidden = !!state.shelfHidden,
+      q = search.value.trim().toLowerCase();
+    const onCanvas = new Set(surface.cards.map((n) => n.id));
+    const rows = [...graph.nodes.values()]
+      .filter(
+        (n) =>
+          !n.native &&
+          !onCanvas.has(n.id) &&
+          !graph.nodes.has(n.parent) &&
+          (!machine.value || n.env === machine.value) &&
+          (!q ||
+            [n.title, n.project, n.host].join(" ").toLowerCase().includes(q)),
+      )
+      .sort(
+        (a, b) =>
+          Number(live(b.state)) - Number(live(a.state)) || b.updated - a.updated,
+      );
+    shelfRows = new Map(rows.map((n) => [n.id, n]));
+    shelf.classList.toggle("collapsed", hidden);
+    shelf.hidden = !rows.length && !hidden;
+    const toggle = shelf.querySelector(".shelf-toggle");
+    toggle.setAttribute("aria-expanded", String(!hidden));
+    toggle.title = hidden ? "Show open threads" : "Hide open threads";
+    update(
+      toggle.querySelector("span"),
+      hidden ? rows.length + " open" : String(rows.length),
+    );
+    update(
+      shelf.querySelector(".shelf-list"),
+      hidden
+        ? ""
+        : rows
+            .slice(0, 80)
+            .map(
+              (n) =>
+                `<button class="chip" role="listitem" data-thread="${esc(n.id)}" data-state="${esc(online.has(n.env) ? n.state : "Offline")}" title="${esc(n.title + "\n" + [n.host, n.project].filter(Boolean).join(" · ") + "\nClick for quick view · Drag onto the canvas")}"><i></i><span>${esc(n.title)}</span><small>${esc(n.host)}</small></button>`,
+            )
+            .join(""),
+    );
+  }
+  // Drop a thread from the shelf where it was released. Normal mode keeps
+  // the exact spot. Project mode places it in its project's frame.
+  function placeThread(n, at) {
+    state.pins[n.id] = true;
+    if (!state.projects)
+      state.positions[n.id] = {
+        x: Math.round(at.x - W / 2),
+        y: Math.round(at.y - 30),
+        w: W,
+        h: H,
+      };
+    auto = false;
+    save();
+    render();
+    const el = elements.get(n.id);
+    if (el) {
+      if (state.projects) expose(el.box);
+      el.classList.remove("flash");
+      void el.offsetWidth;
+      el.classList.add("flash");
+    }
+  }
+  {
+    const list = $(".shelf-list");
+    let press = null;
+    list.addEventListener("pointerdown", (e) => {
+      const chip = e.target.closest(".chip");
+      if (!chip || e.button !== 0) return;
+      press = { chip, id: e.pointerId, x: e.clientX, y: e.clientY, ghost: null };
+      list.setPointerCapture(e.pointerId);
+    });
+    list.addEventListener("pointermove", (e) => {
+      if (!press || press.id !== e.pointerId) return;
+      if (!press.ghost) {
+        if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) return;
+        press.ghost = press.chip.cloneNode(true);
+        press.ghost.classList.add("drag-ghost");
+        dialog.append(press.ghost);
+        press.chip.classList.add("dragging");
+      }
+      press.ghost.style.transform = `translate(${e.clientX + 8}px, ${e.clientY - 18}px)`;
+      const over = document.elementFromPoint(e.clientX, e.clientY);
+      press.ghost.classList.toggle(
+        "invalid",
+        !!over?.closest("header,footer,aside,.ctx,.pop,.peek-frame"),
+      );
+    });
+    const release = (e, cancelled) => {
+      if (!press || press.id !== e.pointerId) return;
+      const { chip, ghost } = press;
+      press = null;
+      const n = shelfRows.get(chip.dataset.thread);
+      if (!ghost) {
+        if (!cancelled && n) openPeek(n);
+        return;
+      }
+      ghost.remove();
+      chip.classList.remove("dragging");
+      if (cancelled || !n || ghost.classList.contains("invalid")) return;
+      placeThread(n, { x: (e.clientX - x) / z, y: (e.clientY - y) / z });
+    };
+    list.addEventListener("pointerup", (e) => release(e, false));
+    list.addEventListener("pointercancel", (e) => release(e, true));
+    list.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        list.scrollLeft += e.deltaX + e.deltaY;
+      },
+      { passive: false },
+    );
+  }
 
   function removeTile(t) {
     if (t.type === "note" && t.owner && t.floating && hasNote(t)) {
@@ -1160,7 +1542,7 @@ export function install(api) {
       const pinned = !!state.pins[n.id];
       const el = draw(n.id, "node", n);
       if (!el.firstChild) {
-        el.innerHTML = `<div class="meta"><span class="status"></span><time></time>${svg("jump")}</div>
+        el.innerHTML = `<div class="meta"><span class="status"></span><time></time>${button("open", "jump", "Open in T3 Code")}</div>
           <strong tabindex="0" role="link"></strong><p></p><div class="foot"></div>
           <div class="controls">${button("pin", "pin", "Pin to canvas")}${n.native ? "" : button("terminal", "command", "Session output") + button("git", "git", "Git changes") + button("preview", "preview", "Local web preview")}${button("attach", "note", "Attach note")}${n.native ? "" : button("browser", "browser", "View browser") + button("device", "device", "View device")}<div class="badge"></div></div><div class="resize" title="Resize"></div>`;
         el.onclick = (e) => {
@@ -1169,7 +1551,8 @@ export function install(api) {
             card = el.box;
           if (b) {
             const a = b.dataset.action;
-            if (a === "pin") {
+            if (a === "open") openFull(card);
+            else if (a === "pin") {
               if (state.pins[card.id]) {
                 delete state.pins[card.id];
                 delete state.grouped[card.id];
@@ -1185,13 +1568,7 @@ export function install(api) {
               save();
               render();
             } else openPanel(a === "attach" ? "note" : a, card);
-          } else if (!e.target.closest(".resize,.badge")) {
-            dialog.close();
-            void router.navigate({
-              to: "/$environmentId/$threadId",
-              params: card.ref,
-            });
-          }
+          } else if (!e.target.closest(".resize,.badge")) openPeek(card);
         };
         el.querySelector("strong").onkeydown = (e) => {
           if (e.key === "Enter") e.target.click();
@@ -1204,7 +1581,7 @@ export function install(api) {
         n.title,
         n.branch,
         n.host,
-        n.native ? "Open parent thread" : "Click to open · Drag to pin",
+        "Click for quick view · Drag to pin",
       ]
         .filter(Boolean)
         .join("\n");
@@ -1342,6 +1719,10 @@ export function install(api) {
     render();
   };
   dialog.addEventListener("close", () => {
+    // Quick view switches Fleet between modal and non-modal. That fires a
+    // close event while Fleet is still open: not a real close.
+    if (dialog.open) return;
+    endPeek();
     flushView();
     closePanel();
     closeMenu();
@@ -1427,6 +1808,13 @@ export function install(api) {
     },
     note: () => addNote(),
     panelClose: () => closePanel(),
+    peekClose: () => closePeek(),
+    peekOpen: () => closePeek(true),
+    shelf: () => {
+      state.shelfHidden = !state.shelfHidden;
+      save();
+      render();
+    },
     panelPin: () => pinPanel(),
     panelSize: () => resizePanel(),
     minus: () => zoom(z / 1.2),
@@ -1484,6 +1872,10 @@ export function install(api) {
     }
     if (e.key === "Escape") {
       e.preventDefault();
+      if (peek) {
+        closePeek();
+        return;
+      }
       if (expandedTile) {
         expandTile(expandedTile, false);
         return;
@@ -1530,6 +1922,8 @@ export function install(api) {
   dialog.addEventListener(
     "wheel",
     (e) => {
+      // Menus scroll natively. Scrolling anywhere else closes them.
+      if (e.target.closest(".ctx")) return;
       closeMenu();
       if (e.target.closest(".pop,.pop-scrim")) return;
       if (e.target.closest(".body,.usage") && !e.ctrlKey && !e.metaKey) return;

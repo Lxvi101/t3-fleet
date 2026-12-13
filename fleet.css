@@ -1609,6 +1609,7 @@
     0 16px 40px #000b;
   cursor: default;
   scrollbar-width: thin;
+  overscroll-behavior: contain;
   animation: fleet-fade 0.1s ease-out;
 }
 #t3-fleet .ctx button {
@@ -1651,15 +1652,45 @@
   width: 13px;
   height: 13px;
 }
-#t3-fleet .ctx button:is(:hover, :focus-visible, [aria-expanded="true"]) {
-  background: #ffffff12;
-  color: white;
+/* One highlight at a time: the row the pointer or keyboard last chose, and
+   the row whose submenu is open. Rows the pointer only crosses on its way to
+   a submenu stay unlit. */
+#t3-fleet .ctx button:hover {
+  background: none;
+  color: #e6e7e2;
+}
+#t3-fleet .ctx button:focus-visible {
   outline: none;
 }
-#t3-fleet .ctx button:disabled {
+#t3-fleet .ctx button:is(.hot, [aria-expanded="true"]) {
+  background: #ffffff14;
+  color: white;
+}
+#t3-fleet .ctx button[aria-disabled="true"] {
   opacity: 0.4;
   cursor: default;
   background: none;
+}
+#t3-fleet .ctx:focus {
+  outline: none;
+}
+#t3-fleet .ctx-filter {
+  position: sticky;
+  top: -5px;
+  z-index: 1;
+  display: block;
+  width: calc(100% + 10px);
+  margin: -5px -5px 4px;
+  padding: 9px 14px;
+  border: 0;
+  border-bottom: 1px solid #ffffff14;
+  background: #1e201f;
+  color: #f1f2ee;
+  font: inherit;
+  outline: none;
+}
+#t3-fleet .ctx-filter::placeholder {
+  color: #858883;
 }
 #t3-fleet .ctx button[aria-checked="true"]::after {
   content: "✓";
@@ -1720,4 +1751,198 @@
   padding: 3px 9px;
   background: #ffffff14;
   color: var(--tone);
+}
+#t3-fleet:focus {
+  outline: none;
+}
+
+/* Card: open fully */
+#t3-fleet .node .meta [data-action="open"] {
+  width: 24px;
+  height: 24px;
+  margin: -5px -6px -5px 2px;
+  border-radius: 6px;
+}
+#t3-fleet .node .meta [data-action="open"] svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Shelf of open threads, between the summary and the zoom tools */
+#t3-fleet .shelf {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: min(760px, 100%);
+  margin: 0 auto;
+  padding: 4px;
+  border: 1px solid #ffffff14;
+  border-radius: 14px;
+  background: #171817e6;
+  backdrop-filter: blur(16px);
+  box-shadow: 0 10px 30px #0006;
+  transition: max-width 0.2s ease;
+}
+#t3-fleet .shelf.collapsed {
+  max-width: 120px;
+  background: #17181799;
+}
+#t3-fleet .shelf-toggle {
+  flex: none;
+  height: 30px;
+  padding: 0 9px;
+  gap: 6px;
+  color: #b9bcb6;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#t3-fleet .shelf-toggle svg {
+  width: 15px;
+  height: 15px;
+}
+#t3-fleet .shelf-list {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(90deg, black calc(100% - 24px), transparent);
+}
+#t3-fleet .shelf.collapsed .shelf-list {
+  display: none;
+}
+#t3-fleet .chip {
+  flex: none;
+  max-width: 220px;
+  height: 30px;
+  padding: 0 10px;
+  gap: 7px;
+  border-radius: 9px;
+  background: #ffffff09;
+  color: #dfe0db;
+  cursor: grab;
+  touch-action: none;
+}
+#t3-fleet .chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+#t3-fleet .chip small {
+  color: #8c8f8a;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+#t3-fleet .chip i,
+#t3-fleet .peek-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #6f726e;
+}
+#t3-fleet .chip:is([data-state="Running"], [data-state="Waiting"]) i,
+#t3-fleet .peek-bar:is([data-state="Running"], [data-state="Waiting"]) .peek-dot {
+  background: var(--hot);
+  box-shadow: 0 0 0 3px #ff835926;
+}
+#t3-fleet .chip:is([data-state="Input"], [data-state="Approval"], [data-state="Limited"]) i,
+#t3-fleet .peek-bar:is([data-state="Input"], [data-state="Approval"], [data-state="Limited"]) .peek-dot {
+  background: #f5cf6b;
+}
+#t3-fleet .chip[data-state="Failed"] i {
+  background: #ff7b6b;
+}
+#t3-fleet .chip.dragging {
+  opacity: 0.35;
+}
+#t3-fleet .drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 30;
+  pointer-events: none;
+  background: #262826;
+  border: 1px solid #ffffff26;
+  box-shadow: 0 12px 30px #000a;
+  cursor: grabbing;
+}
+#t3-fleet .drag-ghost.invalid {
+  opacity: 0.5;
+}
+
+/* Quick view */
+#t3-fleet.peeking {
+  position: fixed;
+  z-index: 1;
+}
+#t3-fleet .peek-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  background: #070807a8;
+  backdrop-filter: blur(4px) saturate(0.8);
+  cursor: zoom-out;
+  animation: fleet-fade 0.18s ease-out;
+}
+#t3-fleet .peek-frame {
+  position: absolute;
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #ffffff1f;
+  border-radius: 15px;
+  background: var(--bg);
+  box-shadow:
+    0 0 0 1px #000a,
+    0 30px 90px #000c;
+  cursor: default;
+  animation: fleet-pop-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+#t3-fleet .peek-bar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 46px;
+  flex: none;
+  padding: 0 8px 0 15px;
+  border-bottom: 1px solid #ffffff10;
+}
+#t3-fleet .peek-bar strong {
+  font-size: 13.5px;
+  font-weight: 560;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#t3-fleet .peek-bar small {
+  color: #8f928d;
+  font-size: 11.5px;
+  white-space: nowrap;
+  margin-right: auto;
+}
+#t3-fleet .peek-bar button {
+  height: 28px;
+  padding: 0 8px;
+  color: #c9cbc6;
+  font-size: 12px;
+}
+#t3-fleet .peek-bar button svg {
+  width: 14px;
+  height: 14px;
+}
+#t3-fleet .peek-bar [data-action="peekClose"] {
+  width: 28px;
+  padding: 0;
+}
+/* T3's header can be a window-drag region. Never let it swallow clicks
+   meant for the quick view or its backdrop. */
+#t3-fleet .peek-scrim,
+#t3-fleet .peek-frame,
+#t3-fleet .peek-bar button {
+  -webkit-app-region: no-drag;
 }
