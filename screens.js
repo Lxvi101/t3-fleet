@@ -1,4 +1,5 @@
-// Reuse T3's per-thread preview registry. Never navigate a tab or send device input.
+// Reuse T3's per-thread preview registry. Browser tabs are view only; a
+// device takes taps, swipes and keys through T3's own device stream.
 export function screenSources(api, queue) {
   const subs = new Map();
   return {
@@ -88,7 +89,8 @@ export function screenPanel(body, api, type) {
   const select = body.querySelector("select"),
     view = body.querySelector(".screen-view"),
     message = body.querySelector("small"),
-    retry = body.querySelector("button");
+    retry = body.querySelector("button"),
+    badge = body.querySelector(".screen-tools span");
   select.setAttribute(
     "aria-label",
     type === "browser" ? "Browser tab" : "Device",
@@ -104,6 +106,8 @@ export function screenPanel(body, api, type) {
     teardown();
     teardown = () => {};
     view.replaceChildren();
+    view.classList.remove("live");
+    badge.hidden = false;
   }
   function show() {
     const source =
@@ -225,6 +229,9 @@ export function screenPanel(body, api, type) {
           if (view.firstChild !== canvas) view.replaceChildren(canvas);
           if (state.hasFrame) ready();
         }
+        const input = !!state.input?.connected;
+        view.classList.toggle("live", input);
+        badge.hidden = input;
         if (
           state.phoneUnavailable ||
           ["error", "unavailable", "disconnected", "failed"].includes(
@@ -234,9 +241,70 @@ export function screenPanel(body, api, type) {
           error();
       };
       const off = api.store.subscribe(atom, paint);
+      // Touches go to the device in 0–1 screen coordinates, like T3's viewer.
+      // The picture is letterboxed, so measure the drawn frame, not the box.
+      const point = (e, clamp) => {
+        const media = view.firstChild;
+        if (!media) return null;
+        const r = media.getBoundingClientRect(),
+          w = media.naturalWidth ?? media.width,
+          h = media.naturalHeight ?? media.height,
+          k = w && h ? Math.min(r.width / w, r.height / h) : 0,
+          width = k ? w * k : r.width,
+          height = k ? h * k : r.height,
+          x = (e.clientX - r.left - (r.width - width) / 2) / width,
+          y = (e.clientY - r.top - (r.height - height) / 2) / height;
+        if (!clamp && (x < 0 || x > 1 || y < 0 || y > 1)) return null;
+        return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
+      };
+      const live = () => {
+        const value = api.store.get(atom);
+        return value?.state?.input?.connected ? value.stream : null;
+      };
+      let held = null;
+      view.tabIndex = 0;
+      view.onpointerdown = (e) => {
+        const stream = live();
+        if (e.button !== 0 || held || !stream) return;
+        const p = point(e);
+        if (!p) return;
+        e.preventDefault();
+        e.stopPropagation();
+        view.setPointerCapture(e.pointerId);
+        view.focus({ preventScroll: true });
+        held = { id: e.pointerId, ...p };
+        stream.sendTouch("begin", p.x, p.y);
+      };
+      view.onpointermove = (e) => {
+        if (held?.id !== e.pointerId) return;
+        const p = point(e, true);
+        held = { id: e.pointerId, ...p };
+        live()?.sendTouch("move", p.x, p.y);
+      };
+      const lift = (e) => {
+        if (held?.id !== e.pointerId) return;
+        const p = e.type === "lostpointercapture" ? held : point(e, true);
+        held = null;
+        live()?.sendTouch("end", p.x, p.y);
+      };
+      view.onpointerup = view.onpointercancel = view.onlostpointercapture = lift;
+      // Typing goes to the device while its picture has focus.
+      const key = (type) => (e) => {
+        const stream = live();
+        if (!stream || e.metaKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        stream.sendKey(e, type);
+      };
+      view.onkeydown = key("down");
+      view.onkeyup = key("up");
       teardown = () => {
         off();
         image.removeAttribute("src");
+        view.onpointerdown = view.onpointermove = view.onpointerup = null;
+        view.onpointercancel = view.onlostpointercapture = null;
+        view.onkeydown = view.onkeyup = null;
+        view.removeAttribute("tabindex");
       };
       paint();
     }

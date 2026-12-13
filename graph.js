@@ -41,6 +41,29 @@ function state(t, status) {
     }[t.latestRun?.status] || (t.latestRun ? "Done" : "Idle")
   );
 }
+// T3's own rule for an open thread: not settled (by hand, after inactivity
+// or after a merge) and not snoozed.
+const isOpen = (t) =>
+  t.settledAt == null &&
+  t.settledOverride !== "settled" &&
+  !(Date.parse(t.snoozedUntil) > Date.now());
+// T3's sidebar rule for "Completed" (unread): the latest run finished, or
+// failed, after you last looked at the thread.
+export function unread(t) {
+  const run = t.latestRun,
+    seen = Date.parse(t.lastVisitedAt);
+  if (!run) return false;
+  if (run.status === "failed") {
+    if (!t.lastVisitedAt) return true;
+    const at = Date.parse(run.completedAt ?? run.startedAt ?? run.requestedAt);
+    return Number.isNaN(at) || Number.isNaN(seen) || at > seen;
+  }
+  if (!run.completedAt || ["interrupted", "cancelled"].includes(run.status))
+    return false;
+  const at = Date.parse(run.completedAt);
+  if (Number.isNaN(at) || !t.lastVisitedAt) return false;
+  return Number.isNaN(seen) || at > seen;
+}
 function describe(item) {
   if (!item) return "";
   const type = item.type;
@@ -109,16 +132,20 @@ export function readGraph(api, projections = new Map()) {
             ? "Subagent needs approval"
             : t.pendingSubagentRequest === "user_input"
               ? "Subagent has a question"
-              : null,
+              : (t.pendingGuestMessageCount ?? 0) > 0
+                ? "Guest message waiting"
+                : null,
       updated: time(t.updatedAt),
       started: time(t.latestRun?.startedAt),
+      // New since you last read it, on a thread T3 still lists as open:
+      // settled threads never show T3's dot. Live threads show their state.
+      unread: isOpen(t) && !live(s) && unread(t),
+      completed:
+        time(t.latestRun?.completedAt) ||
+        time(t.latestRun?.startedAt) ||
+        time(t.updatedAt),
       subCount: t.runningSubagentCount || 0,
-      // T3's own rule for an open thread: not settled (by hand, after
-      // inactivity or after a merge) and not snoozed.
-      open:
-        t.settledAt == null &&
-        t.settledOverride !== "settled" &&
-        !(Date.parse(t.snoozedUntil) > Date.now()),
+      open: isOpen(t),
       run: t.latestRun?.runId,
       info:
         activity ||
@@ -161,6 +188,7 @@ export function readGraph(api, projections = new Map()) {
         parent: ids.get(a.parentNodeId) || id,
         native: true,
         attention: null,
+        unread: false,
         ownerNodeId: a.id,
         title: clean(a.title || a.workflow?.name || a.prompt) || "Subagent",
         info: clean(a.progress || a.result),
@@ -192,6 +220,7 @@ export function filterGraph(
     if (
       !pins.has(n.id) &&
       !live(n.state) &&
+      !n.unread &&
       (scope === "live" || n.updated < cutoff)
     )
       continue;

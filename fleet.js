@@ -72,6 +72,7 @@ const paths = {
     '<path d="M3 7V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
   child: '<path d="M5 4v8q0 4 4 4h10m-5-5 5 5-5 5"/>',
   spark: '<path d="M3 12h4l3-9 4 18 3-9h4"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   command:
     '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/>',
 };
@@ -405,7 +406,60 @@ export function install(api) {
   }
 
   let previousHosts = "",
-    arranged = null;
+    arranged = null,
+    notified = new Set(),
+    reflowRequest = 0;
+  const leaving = new Map();
+  function markRead(n) {
+    if (!n?.unread) return;
+    state.seen[n.id] = n.completed;
+    save();
+  }
+  // The card fades away in its slot first, then the board closes the gap.
+  function leave(id) {
+    const el = elements.get(id);
+    if (!el || leaving.has(id)) return;
+    el.classList.add("leaving");
+    const a = el.animate(
+      [
+        { opacity: 1, scale: 1, filter: "blur(0px)" },
+        { opacity: 0, scale: 0.9, filter: "blur(4px)" },
+      ],
+      {
+        duration: 340,
+        delay: 160,
+        easing: "cubic-bezier(0.4, 0, 0.2, 1)",
+        fill: "forwards",
+      },
+    );
+    leaving.set(id, a);
+    a.onfinish = () => {
+      if (leaving.get(id) !== a) return;
+      leaving.delete(id);
+      cancelAnimationFrame(reflowRequest);
+      reflowRequest = requestAnimationFrame(reflow);
+    };
+  }
+  // Render, then slide everything that moved from its old spot to the new one.
+  function reflow() {
+    const before = new Map([...elements].map(([id, el]) => [id, el._t]));
+    render();
+    let shifted = false;
+    for (const [id, el] of elements) {
+      const from = before.get(id);
+      if (!from || !el._t || from === el._t || el === expandedTile) continue;
+      shifted = true;
+      el.animate([{ transform: from }, { transform: el._t }], {
+        duration: 340,
+        easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+      });
+    }
+    if (shifted)
+      wires.animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: 340,
+        easing: "ease-in",
+      });
+  }
   function render() {
     if (!dialog.open || drag) return;
     try {
@@ -414,6 +468,15 @@ export function install(api) {
         projections.set(id, store.get(s.atom)?.projection);
       const graph = readGraph(api, projections);
       hostsNow = graph.hosts;
+      // Read here (opened or dismissed) counts until the thread has news again.
+      for (const n of graph.nodes.values())
+        if (n.unread && state.seen[n.id] >= n.completed) n.unread = false;
+      for (const [id, a] of leaving)
+        if (!graph.nodes.has(id) || graph.nodes.get(id).unread) {
+          a.cancel();
+          leaving.delete(id);
+          elements.get(id)?.classList.remove("leaving");
+        }
       const pins = kept(state);
       // Keep the thread behind an open popover on screen and subscribed.
       if (pop) pins.add(pop.owner);
@@ -446,14 +509,31 @@ export function install(api) {
           machine.value = selected;
         previousHosts = options;
       }
-      const filtered = filterGraph(
-        graph,
-        scope,
-        search.value,
-        Date.now(),
-        machine.value,
-        pins,
-      );
+      // A thread with news stays until it's read, then animates away. The
+      // card behind an open quick view stays so the view can return into it.
+      const hold = new Set([...pins, ...leaving.keys()]);
+      if (peek?.id) hold.add(peek.id);
+      const show = (ids) =>
+        filterGraph(graph, scope, search.value, Date.now(), machine.value, ids);
+      let filtered = show(hold);
+      const read = reduced()
+        ? []
+        : [...notified].filter(
+            (id) => graph.nodes.get(id)?.unread === false && !hold.has(id),
+          );
+      const departing = [];
+      if (read.length) {
+        const held = show(new Set([...hold, ...read]));
+        for (const id of read)
+          if (held.visible.has(id) && !filtered.visible.has(id))
+            departing.push(id);
+        if (departing.length) filtered = held;
+      }
+      const wasNotified = notified;
+      notified = new Set();
+      for (const n of filtered.visible.values())
+        if (n.unread || (n.id === peek?.id && wasNotified.has(n.id)))
+          notified.add(n.id);
       const settled = settlePending(graph);
       arranged = { filtered, nodes: graph.nodes, query: search.value };
       surface = arrange(filtered, state, graph.nodes, search.value);
@@ -514,6 +594,7 @@ export function install(api) {
       );
       drawSurface(graph, projections, online);
       for (const id of settled) flash(elements.get(id));
+      for (const id of departing) leave(id);
       drawShelf(graph, online);
       if ($(".quota").hidden) usagePanelView.close();
       else
@@ -684,10 +765,15 @@ export function install(api) {
     if (isScreen(type)) el.screen = screenPanel(body, api, type);
     if (type === "preview") {
       const tile = { url: state.previews[owner] };
-      previewPanel(body, tile, () => {
-        state.previews[owner] = tile.url;
-        return save();
-      });
+      previewPanel(
+        body,
+        tile,
+        () => {
+          state.previews[owner] = tile.url;
+          return save();
+        },
+        machineOf(owner),
+      );
     }
     if (type === "note") {
       // Only notes with content are kept, so an opened and abandoned note
@@ -884,7 +970,28 @@ export function install(api) {
       ?.os === "windows"
       ? "C:\\"
       : "/";
-  function addShell(env, cwd, label, at, owner) {
+  // An object added from a project's frame belongs to that frame: it sits
+  // inside it, moves with it and folds away with it.
+  // The machine a thread, project frame or tile runs on, for port forwarding.
+  function machineOf(id) {
+    let env = id;
+    try {
+      const parsed = JSON.parse(id);
+      if (Array.isArray(parsed)) env = parsed[0];
+    } catch {}
+    const host = hostsNow.find((h) => h.id === env);
+    return host ? { env, host: host.name } : {};
+  }
+  function intoFrame(t, f) {
+    if (!f) return t;
+    delete state.collapsed[f.id];
+    t.frame = f.id;
+    t.last = { x: t.x, y: t.y };
+    t.x -= f.origin.x;
+    t.y -= f.origin.y;
+    return t;
+  }
+  function addShell(env, cwd, label, at, owner, frame) {
     const [w, h] = sizes.shell;
     const t = { ...newShell(env, cwd, label), w, h };
     if (owner) {
@@ -895,7 +1002,7 @@ export function install(api) {
         y: 0,
         last: { x: owner.x + owner.w + 34, y: owner.y },
       });
-    } else Object.assign(t, onScreen(at, w, h));
+    } else intoFrame(Object.assign(t, onScreen(at, w, h)), frame);
     addFree(t)?.shell?.focus();
   }
 
@@ -1261,31 +1368,68 @@ export function install(api) {
       filter: null,
     };
   }
-  function canvasMenu(at, rect) {
+  // On a project's frame everything is added to that project: sessions,
+  // a terminal in its folder, and notes and previews that stay in the frame.
+  function canvasMenu(at, rect, f) {
     const shells = canShell(api) && hostsNow.some((h) => h.online);
     const starts = canStart() && hostsNow.some((h) => h.online);
-    const sessions = starts ? sessionChoices(at, rect) : { items: [] };
+    const sessions = starts && !f ? sessionChoices(at, rect) : { items: [] };
+    const here = f && hostsNow.some((h) => h.id === f.env && h.online);
+    const project =
+      f &&
+      store
+        .get(projects.projectsAtom)
+        .find((p) => key(p.environmentId, p.id) === f.id);
+    const host = f && hostsNow.find((h) => h.id === f.env);
     return [
-      {
-        label: "New session",
-        icon: "plus",
-        disabled: !starts,
-        items: sessions.items,
-        filter: sessions.filter,
-      },
+      f
+        ? {
+            label: "New session in " + f.name,
+            icon: "plus",
+            disabled: !canStart() || !here,
+            run: () =>
+              startSession(f.env, JSON.parse(f.id)[1], at, rect, f.name),
+          }
+        : {
+            label: "New session",
+            icon: "plus",
+            disabled: !starts,
+            items: sessions.items,
+            filter: sessions.filter,
+          },
       "-",
-      { label: "Note", icon: "note", run: () => addFree(freeAt("note", at)) },
+      {
+        label: "Note",
+        icon: "note",
+        run: () => addFree(intoFrame(freeAt("note", at), f)),
+      },
       {
         label: "Web preview",
         icon: "preview",
-        run: () => addFree(freeAt("preview", at)),
+        run: () => addFree(intoFrame(freeAt("preview", at), f)),
       },
-      {
-        label: "Terminal",
-        icon: "command",
-        disabled: !shells,
-        items: shells ? terminalChoices(at) : [],
-      },
+      f
+        ? {
+            label: "Terminal in " + f.name,
+            icon: "command",
+            hint: project?.workspaceRoot ? folderName(project.workspaceRoot) : "",
+            disabled: !canShell(api) || !here || !project?.workspaceRoot,
+            run: () =>
+              addShell(
+                f.env,
+                project.workspaceRoot,
+                (host?.name || "") + " · " + f.name,
+                at,
+                null,
+                f,
+              ),
+          }
+        : {
+            label: "Terminal",
+            icon: "command",
+            disabled: !shells,
+            items: shells ? terminalChoices(at) : [],
+          },
       "-",
       { label: "Fit graph", icon: "fit", hint: "F", run: () => actions.fit() },
       { label: "Actual size", icon: "search", hint: "0", run: () => actions.reset() },
@@ -1381,29 +1525,16 @@ export function install(api) {
     };
     const card = e.target.closest(".node");
     const frame = !card && e.target.closest(".frame");
-    let items = card ? cardMenu(card) : canvasMenu(at, rect);
+    let items = card ? cardMenu(card) : canvasMenu(at, rect, frame?.box);
     if (frame) {
       const folded =
-          frame.querySelector(".bar button")?.getAttribute("aria-expanded") ===
-          "false",
-        f = frame.box,
-        [, projectId] = JSON.parse(f.id),
-        online = hostsNow.some((h) => h.id === f.env && h.online);
-      items = [
-        {
-          label: "New session in " + f.name,
-          icon: "plus",
-          disabled: !canStart() || !online,
-          run: () => startSession(f.env, projectId, at, rect, f.name),
-        },
-        {
-          label: folded ? "Expand project" : "Collapse project",
-          icon: "expand",
-          run: () => frame.querySelector(".bar button").click(),
-        },
-        "-",
-        ...items,
-      ];
+        frame.querySelector(".bar button")?.getAttribute("aria-expanded") ===
+        "false";
+      items.push("-", {
+        label: folded ? "Expand project" : "Collapse project",
+        icon: "expand",
+        run: () => frame.querySelector(".bar button").click(),
+      });
     }
     openMenu(e.clientX, e.clientY, items);
   });
@@ -1416,6 +1547,7 @@ export function install(api) {
   let peek = null;
   const appRoot = () => document.getElementById("root");
   function openFull(n) {
+    markRead(n);
     endPeek();
     dialog.close();
     void router.navigate({ to: "/$environmentId/$threadId", params: n.ref });
@@ -1469,6 +1601,7 @@ export function install(api) {
   ) {
     closeMenu();
     closePanel();
+    markRead(n);
     const first = !peek;
     if (first) {
       const root = appRoot();
@@ -2072,7 +2205,7 @@ export function install(api) {
       if (!el.firstChild) {
         el.innerHTML = `<div class="meta"><span class="status"></span><time></time>${button("open", "jump", "Open in T3 Code")}</div>
           <strong tabindex="0" role="link"></strong><p></p><div class="foot"></div>
-          <div class="controls">${button("pin", "pin", "Pin to canvas")}${n.native ? "" : button("terminal", "command", "Session output") + button("git", "git", "Git changes") + button("preview", "preview", "Local web preview")}${button("attach", "note", "Attach note")}${n.native ? "" : button("browser", "browser", "View browser") + button("device", "device", "View device")}<div class="badge"></div></div><div class="resize" title="Resize"></div>`;
+          <div class="controls">${button("pin", "pin", "Pin to canvas")}${n.native ? "" : button("terminal", "command", "Session output") + button("git", "git", "Git changes") + button("preview", "preview", "Web preview")}${button("attach", "note", "Attach note")}${n.native ? "" : button("browser", "browser", "View browser") + button("device", "device", "View device")}<div class="badge"></div></div><div class="resize" title="Resize"></div><button class="notice" data-action="read" hidden>${svg("bell")}</button>`;
         el.onclick = (e) => {
           if (moved) return;
           const b = e.target.closest("button"),
@@ -2080,6 +2213,10 @@ export function install(api) {
           if (b) {
             const a = b.dataset.action;
             if (a === "open") openFull(card);
+            else if (a === "read") {
+              markRead(card);
+              render();
+            }
             else if (a === "pin") {
               if (state.pins[card.id]) {
                 delete state.pins[card.id];
@@ -2105,6 +2242,17 @@ export function install(api) {
       }
       el.dataset.state = s;
       el.classList.toggle("context", n.context);
+      const notice = el.querySelector(".notice");
+      if (notice.hidden === !!n.unread) {
+        notice.hidden = !n.unread;
+        el.classList.toggle("unread", !!n.unread);
+      }
+      if (n.unread) {
+        notice.title =
+          (s === "Failed" ? "Failed" : "Finished") +
+          " since you last looked. Open to read, or click to dismiss";
+        notice.setAttribute("aria-label", notice.title);
+      }
       el.classList.toggle("top-port", !!n.topPort);
       el.title = [
         n.title,
@@ -2195,7 +2343,8 @@ export function install(api) {
         if (t.type === "shell")
           el.shell = shellPanel(body, api, t, state.shellTheme || "dark");
         else if (t.owner) mountPanel(el, t.type, t.owner);
-        else if (t.type === "preview") previewPanel(body, t, save);
+        else if (t.type === "preview")
+          previewPanel(body, t, save, machineOf(t.env || t.frame));
         else notePanel(body, t, save, notify, button);
       }
       const el = draw(t.id, "tile", b);
@@ -2223,6 +2372,7 @@ export function install(api) {
         el.shell?.stop();
         el.remove();
         elements.delete(id);
+        leaving.delete(id);
       }
   }
 
@@ -2265,6 +2415,7 @@ export function install(api) {
     if (dialog.open) return;
     endPeek();
     flushView();
+    notified = new Set();
     closePanel();
     closeMenu();
     expandedTile = null;
@@ -2537,6 +2688,10 @@ export function install(api) {
         kind === "tile"
           ? surface.cards.find((n) => n.id === state.tiles[b.id]?.owner)
           : null,
+      home:
+        kind === "tile" && state.tiles[b.id]?.frame
+          ? surface.frames.find((f) => f.id === state.tiles[b.id].frame)
+          : null,
     };
   };
   // Write a drag's result into a board. The live preview writes into a copy
@@ -2556,6 +2711,15 @@ export function install(api) {
       const saved = state.tiles[b.id],
         t = final ? saved : { ...saved };
       target.tiles[b.id] = t;
+      if (saved.frame) {
+        // Measured from its frame, which stays where it is meanwhile.
+        if (d.home) {
+          target.frames[d.home.id] = { ...d.home.origin };
+          Object.assign(t, geometry(g, d.home.origin));
+        } else Object.assign(t, { w: g.w, h: g.h });
+        t.last = { x: g.x, y: g.y };
+        return;
+      }
       if (!d.owner) {
         if (final) delete t.owner;
       } else if (target.projects && d.owner.frame)

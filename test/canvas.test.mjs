@@ -8,6 +8,7 @@ import {
   activity,
   limits,
   gitContent,
+  reach,
 } from "../panels.js";
 const id = key("a", "b");
 function fixture(state) {
@@ -401,4 +402,62 @@ test("folding a frame keeps its title bar where it was", () => {
   // Older boards stored `true`: those still fold at the frame's origin.
   s.collapsed[frame] = true;
   assert.deepEqual([view().frames[0].x, view().frames[0].y], [0, 200]);
+});
+
+test("a terminal added to a project stays in its frame and folds with it", () => {
+  const s = newBoard();
+  s.projects = true;
+  const id = key("a", "1"),
+    frame = key("a", "web");
+  const nodes = new Map([[id, { id, env: "a", projectKey: frame, project: "Web", title: "1", state: "Running" }]]);
+  const view = () => arrange(filterGraph({ hosts: [{ id: "a" }], nodes }, "live", ""), s, nodes);
+  s.frames[frame] = { x: 100, y: 300 };
+  s.tiles.t = { id: "t", type: "shell", frame, x: 400, y: 80, w: 580, h: 360, last: { x: 500, y: 380 } };
+  let v = view(),
+    f = v.frames[0],
+    t = v.tiles.find((x) => x.id === "t");
+  assert.deepEqual([t.x, t.y], [500, 380]);
+  assert.ok(t.x + t.w < f.x + f.w && t.y + t.h < f.y + f.h, "the frame fits around it");
+  // Moving the frame moves the terminal.
+  s.frames[frame] = { x: 200, y: 300 };
+  t = view().tiles.find((x) => x.id === "t");
+  assert.deepEqual([t.x, t.y], [600, 380]);
+  // Folded, it is hidden with the frame's cards.
+  s.collapsed[frame] = true;
+  assert.equal(view().tiles.length, 0);
+  // The normal view shows it where it was last seen.
+  delete s.collapsed[frame];
+  s.projects = false;
+  t = view().tiles.find((x) => x.id === "t");
+  assert.deepEqual([t.x, t.y], [500, 380]);
+});
+
+test("a preview on another machine goes through T3's port forward", async () => {
+  const calls = [];
+  const bridge = {
+    sharesLoopback: async (env) => env === "mac",
+    listPortForwards: async () => [{ environmentId: "pc", remotePort: 3000, localPort: 61001 }],
+    forwardPort: async (env, port) => {
+      calls.push([env, port]);
+      return { environmentId: env, remotePort: port, localPort: 61002 };
+    },
+  };
+  // Same machine, or no machine: load as typed.
+  assert.deepEqual(await reach("http://127.0.0.1:5180/", "mac", bridge), { url: "http://127.0.0.1:5180/" });
+  assert.deepEqual(await reach("http://127.0.0.1:5180/", undefined, bridge), { url: "http://127.0.0.1:5180/" });
+  // Remote: a new forward, keeping the path.
+  assert.deepEqual(await reach("http://127.0.0.1:5180/app/", "pc", bridge), {
+    url: "http://localhost:61002/app/",
+    port: 5180,
+    local: 61002,
+  });
+  assert.deepEqual(calls, [["pc", 5180]]);
+  // An existing forward is reused.
+  assert.equal((await reach("http://localhost:3000/", "pc", bridge)).url, "http://localhost:61001/");
+  assert.equal(calls.length, 1);
+  // T3's errors read plainly.
+  bridge.forwardPort = async () => {
+    throw Error("Error invoking remote method 'preview:forward': LoopbackTunnelUnavailableError: gone");
+  };
+  await assert.rejects(reach("http://localhost:4000/", "pc", bridge), /can't be reached right now/);
 });

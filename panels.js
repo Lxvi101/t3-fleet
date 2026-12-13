@@ -135,14 +135,53 @@ export function gitContent(n, result) {
   }`;
 }
 
-export function previewPanel(el, tile, save) {
+// A dev server on another machine: T3's desktop app forwards its port to
+// this Mac, as it does when you open a localhost link from that machine.
+export async function reach(url, env, bridge = globalThis.window?.desktopBridge?.preview) {
+  if (!env || !bridge?.forwardPort) return { url };
+  const u = new URL(url),
+    port = Number(u.port || (u.protocol === "https:" ? 443 : 80));
+  if (await Promise.resolve(bridge.sharesLoopback?.(env)).catch(() => false))
+    return { url };
+  const open = await Promise.resolve(bridge.listPortForwards?.()).catch(() => []);
+  let forward = (open || []).find(
+    (f) => f.environmentId === env && f.remotePort === port,
+  );
+  if (!forward)
+    try {
+      forward = await bridge.forwardPort(env, port);
+    } catch (error) {
+      const text = String(error?.message || error);
+      if (text.includes("LoopbackTunnelSameMachineError")) return { url };
+      throw Error(
+        text.includes("LoopbackTunnelUnavailableError")
+          ? "This machine can't be reached right now. Try again once it reconnects."
+          : text.replace(/^Error invoking remote method '[^']*':\s*(\w+Error:\s*)?/u, ""),
+      );
+    }
+  u.hostname = "localhost";
+  u.port = String(forward.localPort);
+  return { url: u.href, port, local: forward.localPort };
+}
+export function previewPanel(el, tile, save, where = {}) {
+  const remote = !!where.env && !!globalThis.window?.desktopBridge?.preview?.forwardPort;
+  const place = where.host || "this Mac";
   el.innerHTML =
-    '<form><input aria-label="Local preview URL" placeholder="localhost:5173" autocomplete="off" spellcheck="false"><button>Load</button></form><small>Enter a local address on this Mac. Use a forwarded port for other machines.</small>';
+    '<form><input aria-label="Preview URL" placeholder="localhost:5173" autocomplete="off" spellcheck="false"><button>Load</button></form><small></small>';
   const form = el.querySelector("form"),
     input = form.querySelector("input"),
-    hint = el.querySelector("small");
-  input.value = tile.url || "";
-  function load() {
+    hint = el.querySelector("small"),
+    idle = () =>
+      remote
+        ? `Enter a localhost address on ${place}. T3 forwards it here.`
+        : "Enter a local address on this Mac.";
+  hint.textContent = idle();
+  input.setAttribute(
+    "aria-label",
+    remote ? `Address on ${place}` : "Local preview URL",
+  );
+  let run = 0;
+  async function load() {
     const url = previewURL(input.value);
     if (!url) {
       input.setCustomValidity(
@@ -156,15 +195,33 @@ export function previewPanel(el, tile, save) {
       tile.url = url;
       save();
     }
-    hint.hidden = true;
+    const mine = ++run;
+    hint.hidden = false;
+    hint.classList.remove("error");
+    hint.textContent = remote ? `Connecting to ${place}…` : "";
+    let target;
+    try {
+      target = await reach(url, where.env);
+    } catch (error) {
+      if (mine !== run) return;
+      hint.textContent = error.message || "Couldn't forward this port.";
+      hint.classList.add("error");
+      return;
+    }
+    if (mine !== run) return;
+    hint.textContent = target.local
+      ? `${place} :${target.port} → this Mac :${target.local}`
+      : "";
+    hint.hidden = !target.local;
+    hint.classList.toggle("via", !!target.local);
     const frame = document.createElement("iframe");
-    frame.title = "Local web preview";
+    frame.title = "Web preview";
     frame.setAttribute(
       "sandbox",
       "allow-scripts allow-same-origin allow-forms",
     );
     frame.referrerPolicy = "no-referrer";
-    frame.src = url;
+    frame.src = target.url;
     el.querySelector("iframe")?.remove();
     el.append(frame);
     form.querySelector("button").textContent = "Reload";

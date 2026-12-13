@@ -25,7 +25,7 @@ const aggregateUsage=rows=>{
   const model={provider:"Codex",model:"gpt-6.3-astra",costUsd:7.25*n,totalTokens:1200000*n,records:n,unpricedRecords:0};
   return {...model,providers:[model],models:[model],uncachedInputTokens:250000*n,cachedInputTokens:800000*n,cacheCreationTokens:0,outputTokens:150000*n,reasoningTokens:16000*n,sessions:8*n,costQuality:{unpricedShare:0},contractMismatches:[],duplicateSources:rows.slice(1)};
 };
-window.calls=[];window.attached=[];window.sessionCount=0;
+window.calls=[];window.attached=[];window.sessionCount=0;window.forwards=[];window.desktopBridge={preview:{sharesLoopback:async e=>e==='A',listPortForwards:async()=>[],forwardPort:async(e,p)=>{window.forwards.push([e,p]);return {environmentId:e,remotePort:p,localPort:p+1000}}}};
 const shellAtom={_tag:"Success",value:{status:"running",output:{chunks:[{startOffset:0,data:"fleet$ "}],nextOffset:7}}};
 install({
   terminal:{attach:({environmentId,input})=>{attached.push({environmentId,...input});return shellAtom},write:"write",resize:"resize",close:"close",open:"open",observe:()=>({})},
@@ -38,13 +38,13 @@ install({
   }}}),
   previews:()=>tabs,runtimeId:(ref,epoch,id)=>id,
   devices:{state:()=>({_tag:"Success",value:devices})},deviceAccess:async()=>({}),
-  loadDevice:async()=>({fleetStream:()=>({canvas:document.createElement("canvas"),state:{hasFrame:true}})}),
+  loadDevice:async()=>({fleetStream:()=>{const canvas=document.createElement("canvas");canvas.width=100;canvas.height=200;window.touches=[];window.keys=[];return {canvas,state:{hasFrame:true,input:{connected:true}},stream:{sendTouch:(t,x,y)=>window.touches.push([t,+x.toFixed(2),+y.toFixed(2)]),sendKey:(e,t)=>window.keys.push([e.key,t])}}}}),
   loadBrowser:async()=>({access:async()=>({}),painter:(canvas,ready)=>({paint:ready,stop:()=>{}}),
     connect:(input,handlers)=>{window.feed=input;window.feeds++;handlers.onFrame();return {stop:()=>window.feeds--}}}),
   aggregateUsage,
   newThread:(ref,o)=>{window.started=ref;window.startOptions=o;return Promise.resolve({draftId:'d1',threadId:'new'+(++window.sessionCount)})},
   scratch:async env=>({environmentId:env,id:'scratch-'+env}),
-store:{get:a=>a,subscribe:(a,fn)=>{const listener=()=>fn();notify.add(listener);return ()=>notify.delete(listener)}},projects:{projectsAtom:[{environmentId:'A',id:0,title:'T3 Code',workspaceRoot:'/example'},...Array.from({length:10},(_,i)=>({environmentId:'B',id:'r'+i,title:'Repo '+(i+1),workspaceRoot:'/srv/repo-'+(i+1)}))]},machines:{environmentsAtom:hosts},threads:{visibleThreadShellsAtom:rows},config:{usageSummary:q=>{reports.push(q);return q.environmentId==="C"?{_tag:"Failure"}:{_tag:"Success",value:{sources:[{status:"ok"}]}}},liveHostResources:()=>load,configValueAtom:()=>({settings:{enableDeviceSupport:true},providers:[{instanceId:'Codex',usageLimits:{windows:[{label:'Weekly',usedPercent:35}]}}]})},git:{status:()=>({_tag:'Success',value:{refName:'main',pr:{number:125,state:'open',title:'Feature'},workingTree:{files:[{path:'src/board.ts',insertions:9,deletions:1}],insertions:9,deletions:1}}})},detail:{threadAtom:({threadId})=>threadId==='6'?{projection:{providerThreads:[],visibleTurnItems:[{item:{type:'user_message',text:'Add step images to the recipe details page and keep the layout tidy on small screens.'}},...Array.from({length:3},(_,i)=>({item:{type:'assistant_message',text:'Update '+(i+1)+': '+'The isolated check caught a few changes that landed in the wrong place while I was separating the files. '.repeat(3)}}))]}}:({projection:{providerThreads:[{id:threadId,contextUsage:{usedTokens:24000,maxTokens:128000}}],visibleTurnItems:[{item:{type:'command_execution',input:'echo '+threadId,output:'output for '+threadId}}]}})},status:t=>t.hasPendingUserInput?'input':t.id==='3'?'limited':['6','7','8','9'].includes(t.id)?'idle':'working',router:{state:{location:{href:'/start'}},navigate:r=>{navs.push(r);if(r.params)window.destination=r.params}}});
+store:{get:a=>a,subscribe:(a,fn)=>{const listener=()=>fn();notify.add(listener);return ()=>notify.delete(listener)}},projects:{projectsAtom:[{environmentId:'A',id:0,title:'T3 Code',workspaceRoot:'/example'},...Array.from({length:10},(_,i)=>({environmentId:'B',id:'r'+i,title:'Repo '+(i+1),workspaceRoot:'/srv/repo-'+(i+1)}))]},machines:{environmentsAtom:hosts},threads:{visibleThreadShellsAtom:rows},config:{usageSummary:q=>{reports.push(q);return q.environmentId==="C"?{_tag:"Failure"}:{_tag:"Success",value:{sources:[{status:"ok"}]}}},liveHostResources:()=>load,configValueAtom:()=>({settings:{enableDeviceSupport:true},providers:[{instanceId:'Codex',usageLimits:{windows:[{label:'Weekly',usedPercent:35}]}}]})},git:{status:()=>({_tag:'Success',value:{refName:'main',pr:{number:125,state:'open',title:'Feature'},workingTree:{files:[{path:'src/board.ts',insertions:9,deletions:1}],insertions:9,deletions:1}}})},detail:{threadAtom:({threadId})=>threadId==='6'?{projection:{providerThreads:[],visibleTurnItems:[{item:{type:'user_message',text:'Add step images to the recipe details page and keep the layout tidy on small screens.'}},...Array.from({length:3},(_,i)=>({item:{type:'assistant_message',text:'Update '+(i+1)+': '+'The isolated check caught a few changes that landed in the wrong place while I was separating the files. '.repeat(3)}}))]}}:({projection:{providerThreads:[{id:threadId,contextUsage:{usedTokens:24000,maxTokens:128000}}],visibleTurnItems:[{item:{type:'command_execution',input:'echo '+threadId,output:'output for '+threadId}}]}})},status:t=>t.hasPendingUserInput?'input':t.id==='3'?'limited':(['6','7','8','9'].includes(t.id)||t.idle)?'idle':'working',router:{state:{location:{href:'/start'}},navigate:r=>{navs.push(r);if(r.params)window.destination=r.params}}});
 window.rows=rows;
 </script></body></html>`;
 (async () => {
@@ -157,6 +157,29 @@ window.rows=rows;
       }));
     const unpinned = await cardsAt();
     await page.waitForTimeout(300); // let the open animation settle
+    // Taps and swipes reach the device, measured on the letterboxed picture.
+    assert.equal(await page.locator(".pop .screen-tools span").isVisible(), false, "no View only badge");
+    const pic = await page.locator(".pop .screen-view canvas").boundingBox();
+    const scale = Math.min(pic.width / 100, pic.height / 200),
+      cw = 100 * scale,
+      ch = 200 * scale,
+      cx = pic.x + (pic.width - cw) / 2,
+      cy = pic.y + (pic.height - ch) / 2;
+    await page.mouse.move(cx + cw * 0.25, cy + ch * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(cx + cw * 0.75, cy + ch * 0.5, { steps: 3 });
+    await page.mouse.up();
+    const touches = await page.evaluate(() => window.touches);
+    assert.deepEqual(touches[0], ["begin", 0.25, 0.5]);
+    assert.deepEqual(touches.at(-1), ["end", 0.75, 0.5]);
+    assert.ok(touches.some((t) => t[0] === "move"));
+    // A click on the letterbox beside the picture sends nothing.
+    if (cx - pic.x > 8) {
+      await page.mouse.click(pic.x + 3, cy + ch / 2);
+      assert.equal(await page.evaluate(() => window.touches.length), touches.length);
+    }
+    await page.keyboard.press("a");
+    assert.deepEqual(await page.evaluate(() => window.keys), [["a", "down"], ["a", "up"]]);
     const popBox = await page.locator(".pop").boundingBox();
     const view = await page.locator(".pop .screen-view canvas").elementHandle();
     await page.getByLabel("Pin to canvas", { exact: true }).last().click();
@@ -366,8 +389,8 @@ window.rows=rows;
         contentType: "text/html",
       });
     });
-    await root.getByLabel("Local web preview").click();
-    const address = page.getByLabel("Local preview URL");
+    await root.getByLabel("Web preview", { exact: true }).click();
+    const address = page.getByLabel("Address on MacBook Pro");
     await address.fill("https://example.org");
     await address.press("Enter");
     assert.equal(await page.locator("iframe").count(), 0);
@@ -380,6 +403,21 @@ window.rows=rows;
     });
     await page.getByText("Changed", { exact: true }).waitFor();
     assert.equal(loads, 1);
+    await page.getByLabel("Close panel").click();
+    // A thread on another machine: T3 forwards that machine's port here.
+    assert.deepEqual(await page.evaluate(() => window.forwards), []);
+    await page.route("http://localhost:6180/**", (r) =>
+      r.fulfill({ body: "<h1>Remote page</h1>", contentType: "text/html" }),
+    );
+    const far = page.locator(".node", { hasText: "Index local workspaces" });
+    await far.getByLabel("Web preview", { exact: true }).evaluate((b) => b.click());
+    const farAddress = page.getByLabel("Address on Build server");
+    await farAddress.fill("localhost:5180");
+    await farAddress.press("Enter");
+    await page.frameLocator("iframe").getByText("Remote page").waitFor();
+    assert.deepEqual(await page.evaluate(() => window.forwards), [["B", 5180]]);
+    assert.equal(await page.locator("iframe").getAttribute("src"), "http://localhost:6180/");
+    assert.equal(await page.locator(".preview .body small").textContent(), "Build server :5180 → this Mac :6180");
     await page.getByLabel("Close panel").click();
     await page.getByTitle("Group by project").click();
     // Projects only adds frames. The machine graph stays.
@@ -605,6 +643,37 @@ window.rows=rows;
     assert.deepEqual(await page.evaluate(() => window.started), { environmentId: "B", projectId: "scratch-B" });
     await page.mouse.click(20, 500);
     await frame.waitFor({ state: "hidden" });
+    // A thread that finished since it was last read stays with a bell. Once
+    // it's read it animates off the board.
+    await page.evaluate(() => {
+      const ago = (m) => new Date(Date.now() - m * 60000).toISOString();
+      for (const [id, title] of [["news", "Fresh news"], ["news2", "More news"]])
+        rows.push({id,title,idle:true,source:{},environmentId:'A',projectId:0,modelSelection:{model:'m'},updatedAt:ago(1),lastVisitedAt:ago(10),latestRun:{status:'completed',completedAt:ago(1)},lineage:{}});
+      notify.forEach((f) => f());
+    });
+    const news = page.locator(".node", { hasText: "Fresh news" });
+    await news.locator(".notice").waitFor();
+    assert.equal(await news.getAttribute("data-state"), "Done");
+    await snap("notice");
+    await news.locator("strong").evaluate((e) => e.click()); // may sit under the footer
+    await page.waitForFunction(() => window.destination?.threadId === "news");
+    await frame.waitFor();
+    // T3 records the visit while the quick view is open. The card waits.
+    await page.evaluate(() => {
+      rows.find((r) => r.id === "news").lastVisitedAt = new Date().toISOString();
+      notify.forEach((f) => f());
+    });
+    await page.waitForTimeout(300);
+    assert.equal(await news.count(), 1, "the card stays behind the quick view");
+    await page.mouse.click(20, 500);
+    await frame.waitFor({ state: "hidden" });
+    await page.locator(".node.leaving", { hasText: "Fresh news" }).waitFor();
+    await news.waitFor({ state: "detached" });
+    // The bell itself dismisses without opening the thread.
+    const more = page.locator(".node", { hasText: "More news" });
+    await more.locator(".notice").evaluate((e) => e.click());
+    await more.waitFor({ state: "detached" });
+    assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem("fleet.canvas.v1")).seen[JSON.stringify(["A", "news2"])] > 0));
     // Project view: right-click a project's frame to start a session in it.
     await page.getByTitle("Group by project").click();
     const projectFrame = page.locator(".frame", { hasText: "T3 Code" });
@@ -616,6 +685,36 @@ window.rows=rows;
     assert.deepEqual(await page.evaluate(() => window.started), { environmentId: "A", projectId: 0 });
     await page.mouse.click(20, 500);
     await frame.waitFor({ state: "hidden" });
+    // A terminal added from a project's frame opens in its folder, sits in
+    // the frame and moves with it.
+    await projectFrame.locator(".bar strong").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Terminal in T3 Code" }).click();
+    const frameShell = page.locator(".board .tile.shell");
+    await frameShell.getByText("fleet$").waitFor();
+    assert.equal(await page.evaluate(() => attached.at(-1).cwd), "/example");
+    const inFrame = async () => {
+      const [t, f] = [await frameShell.boundingBox(), await projectFrame.boundingBox()];
+      return t.x >= f.x && t.y >= f.y && t.x + t.width <= f.x + f.width + 1 && t.y + t.height <= f.y + f.height + 1;
+    };
+    assert.ok(await inFrame(), "terminal sits inside the frame");
+    const shellBefore = await frameShell.boundingBox();
+    {
+      const bar = await projectFrame.locator(".bar strong").boundingBox();
+      await page.mouse.move(bar.x + 5, bar.y + 5);
+      await page.mouse.down();
+      await page.mouse.move(bar.x + 65, bar.y + 45, { steps: 8 });
+      await page.mouse.up();
+    }
+    const shellAfter = await frameShell.boundingBox();
+    assert.ok(Math.abs(shellAfter.x - shellBefore.x - 60) < 2 && Math.abs(shellAfter.y - shellBefore.y - 40) < 2, "moves with its frame");
+    assert.ok(await inFrame());
+    await projectFrame.getByLabel("Collapse project").click();
+    assert.equal(await frameShell.count(), 0, "folds away with the frame");
+    await page.getByLabel("Expand project").click();
+    await frameShell.getByText("fleet$").waitFor();
+    page.once("dialog", (d) => d.accept());
+    await frameShell.getByLabel("End terminal").click();
+    await frameShell.waitFor({ state: "detached" });
     // Dropping a thread from the shelf in project view never moves the view.
     await page.evaluate(() => {
       rows.push({id:'9',title:'Shelf to frame',source:{},environmentId:'B',projectId:'r3',modelSelection:{model:'m'},updatedAt:new Date().toISOString(),latestRun:{status:'completed'},lineage:{}});

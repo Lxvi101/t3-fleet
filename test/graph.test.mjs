@@ -134,3 +134,28 @@ test("attention follows explicit questions and approvals and excludes mirrored n
   );
   assert.equal(nodes.get(key("A", "guest")).state, "Message");
 });
+test("finished threads with news stay in Live until read, as in T3's sidebar", () => {
+  const at = (m) => new Date(now - m * 60000).toISOString();
+  const d = load([
+    // Finished after the last visit: news.
+    { id: "new", s: "ready", lastVisitedAt: at(30), latestRun: { status: "completed", completedAt: at(5) } },
+    // Read after it finished.
+    { id: "read", s: "ready", lastVisitedAt: at(1), latestRun: { status: "completed", completedAt: at(5) } },
+    // Failed since the last visit.
+    { id: "failed", s: "failed", lastVisitedAt: at(30), latestRun: { status: "failed", completedAt: at(5) } },
+    // Stopped by hand, or never opened: no news, like T3.
+    { id: "stopped", s: "ready", lastVisitedAt: at(30), latestRun: { status: "interrupted", completedAt: at(5) } },
+    { id: "unseen", s: "ready", latestRun: { status: "completed", completedAt: at(5) } },
+    // Settled or snoozed threads never show T3's dot.
+    { id: "settled", s: "ready", settledAt: at(1), lastVisitedAt: at(30), latestRun: { status: "completed", completedAt: at(5) } },
+    { id: "snoozed", s: "ready", snoozedUntil: new Date(now + 864e5).toISOString(), lastVisitedAt: at(30), latestRun: { status: "completed", completedAt: at(5) } },
+    // Old news from last week still counts until it's read.
+    { id: "old", s: "ready", updatedAt: at(9 * 1440), lastVisitedAt: at(9 * 1441), latestRun: { status: "completed", completedAt: at(9 * 1440) } },
+  ]);
+  const shown = [...filterGraph(d, "live", "", now).visible.keys()].map((k) => JSON.parse(k)[1]);
+  assert.deepEqual(shown.sort(), ["failed", "new", "old"]);
+  const n = d.nodes.get(key("A", "new"));
+  assert.equal(n.unread, true);
+  assert.equal(n.completed, Date.parse(at(5)));
+  assert.equal(d.nodes.get(key("A", "read")).unread, false);
+});

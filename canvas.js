@@ -21,6 +21,7 @@ export const newBoard = () => ({
   tiles: {},
   previews: {},
   pending: {},
+  seen: {},
 });
 export function kept(state) {
   const ids = new Set(Object.keys(state.pins));
@@ -126,11 +127,21 @@ function edge(a, b, active, remote = false) {
 // Free canvas objects: standalone notes, web previews and terminals, plus a
 // note whose thread no longer exists, shown where it was last placed. None of
 // them take part in layout, so adding or moving one never shifts a card.
-function freeTiles(state, allNodes, query) {
+// Objects added inside a project frame belong to it. Where that frame is on
+// the board (open or folded), the frame places them. Elsewhere, as in the
+// normal view, they stay where they were last seen.
+function freeTiles(state, allNodes, query, framed = new Set()) {
   const tiles = [],
     q = query.toLowerCase();
   for (const tile of Object.values(state.tiles)) {
     if (tile.floating) continue;
+    if (tile.frame) {
+      if (framed.has(tile.frame) || !tile.last) continue;
+      if (q && tile.type === "note" && !tile.text?.toLowerCase().includes(q))
+        continue;
+      tiles.push({ ...tile, color: 3, ...tile.last });
+      continue;
+    }
     if (tile.owner) {
       if (tile.type !== "note" || allNodes.has(tile.owner) || !tile.last)
         continue;
@@ -261,7 +272,8 @@ function arrangeProjects(graph, state, allNodes, query) {
     cards = [],
     frames = [],
     paths = [];
-  const taken = [...hubs];
+  const taken = [...hubs],
+    owned = [];
   const order = [...base.frames].sort(
     (a, b) => Number(!!state.frames[b.id]) - Number(!!state.frames[a.id]),
   );
@@ -313,14 +325,32 @@ function arrangeProjects(graph, state, allNodes, query) {
       cards.push(...f.members);
       continue;
     }
+    // Terminals, notes and previews added to this project, unless folded.
+    const q = query.toLowerCase();
+    const own = f.folded
+      ? []
+      : Object.values(state.tiles)
+          .filter(
+            (t) =>
+              t.frame === f.id &&
+              !t.floating &&
+              !(q && t.type === "note" && !t.text?.toLowerCase().includes(q)),
+          )
+          .map((t) => ({
+            ...t,
+            color: f.color,
+            x: origin.x + t.x,
+            y: origin.y + t.y,
+          }));
     Object.assign(rect, { x: origin.x, y: origin.y });
     // A folded frame stays where it was when it was folded, even when its
     // cards were placed away from the frame's origin.
     const fold = state.collapsed[f.id];
     if (f.folded && fold?.x != null) Object.assign(rect, { x: fold.x, y: fold.y });
-    if (f.members.length) {
-      // A frame always fits snugly around its cards, never leaving empty space.
-      const a = bounds(f.members);
+    if (f.members.length || own.length) {
+      // A frame always fits snugly around its cards and objects, never
+      // leaving empty space.
+      const a = bounds([...f.members, ...own]);
       rect.x = a.left - FRAME_PAD;
       rect.y = a.top - FRAME_HEAD;
       rect.w = Math.max(348, a.width + 2 * FRAME_PAD);
@@ -332,11 +362,12 @@ function arrangeProjects(graph, state, allNodes, query) {
       clearBelow(rect, taken);
       const dy = rect.y - before;
       origin.y += dy;
-      for (const n of f.members) n.y += dy;
+      for (const n of [...f.members, ...own]) n.y += dy;
     }
     taken.push(rect);
     frames.push({ ...f, members: undefined, origin, ...rect });
     cards.push(...f.members);
+    owned.push(...own);
   }
   const index = new Map(cards.map((n) => [n.id, n]));
   const hosts = new Map(hubs.map((h) => [h.id, h]));
@@ -355,7 +386,8 @@ function arrangeProjects(graph, state, allNodes, query) {
     }
   }
   const tiles = [
-    ...freeTiles(state, allNodes, query),
+    ...freeTiles(state, allNodes, query, new Set(base.frames.map((f) => f.id))),
+    ...owned,
     ...pinnedTiles(state, allNodes, index),
   ];
   return finish(cards, hubs, frames, tiles, paths);
