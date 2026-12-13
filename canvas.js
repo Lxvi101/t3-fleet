@@ -20,6 +20,7 @@ export const newBoard = () => ({
   collapsed: {},
   tiles: {},
   previews: {},
+  pending: {},
 });
 export function kept(state) {
   const ids = new Set(Object.keys(state.pins));
@@ -174,19 +175,40 @@ function finish(cards, hubs, frames, tiles, paths) {
   };
 }
 const hubBox = (g) => ({ ...g, x: g.x - 147, w: 294, h: HUB_HEIGHT });
+// Threads dropped from the shelf, new sessions and frames they started.
+function freeIds(spots, frames = {}) {
+  const ids = new Set();
+  for (const [id, s] of Object.entries(spots)) if (s?.free) ids.add(id);
+  for (const [id, f] of Object.entries(frames)) if (f?.free) ids.add(id);
+  return ids;
+}
+// A dropped thread's subagents follow it unless they were placed themselves.
+function carry(n, dx, dy, spots) {
+  if (!dx && !dy) return;
+  for (const c of n.children || []) {
+    if (spots[c.id]) continue;
+    c.x += dx;
+    c.y += dy;
+    carry(c, dx, dy, spots);
+  }
+}
 
 export function arrange(graph, state, allNodes, query = "") {
   if (state.projects) return arrangeProjects(graph, state, allNodes, query);
-  const base = layout(graph),
+  const loose = freeIds(state.positions),
+    base = layout(graph, loose),
     cards = [],
     paths = [];
   const hubs = base.hubs.map(hubBox);
   const free = freeTiles(state, allNodes, query);
-  let changed = false;
+  // Arranging the same graph again, as a drag does, starts from scratch.
+  for (const n of base.cards) n.fixed = false;
+  let changed = base.cards.some((n) => loose.has(n.id));
   const occupied = [...hubs];
   function place(n, saved) {
     n.h = H;
     if (saved) {
+      if (saved.free) carry(n, saved.x - n.x, saved.y - n.y, state.positions);
       if (
         n.x !== saved.x ||
         n.y !== saved.y ||
@@ -229,7 +251,12 @@ export function arrange(graph, state, allNodes, query = "") {
 // project frames. Frames can be dragged. Cards dragged inside a frame keep
 // coordinates local to it, so switching modes never overwrites either layout.
 function arrangeProjects(graph, state, allNodes, query) {
-  const base = layoutProjects(graph, query ? {} : state.collapsed);
+  const base = layoutProjects(
+    graph,
+    query ? {} : state.collapsed,
+    freeIds(state.grouped, state.frames),
+  );
+  for (const n of base.cards) n.fixed = false;
   const hubs = base.hubs.map(hubBox),
     cards = [],
     frames = [],
@@ -249,6 +276,16 @@ function arrangeProjects(graph, state, allNodes, query) {
       const spot = state.grouped[n.id],
         saved = spot && spot.frame === (f.loose ? null : f.id) ? spot : null;
       if (saved) {
+        const at = { x: origin.x + saved.x, y: origin.y + saved.y };
+        // Subagents of a dropped thread move with it. Inside a frame the
+        // automatic spot still needs the frame's own offset.
+        if (saved.free)
+          carry(
+            n,
+            at.x - n.x - (f.loose ? 0 : origin.x - f.x),
+            at.y - n.y - (f.loose ? 0 : origin.y - f.y),
+            state.grouped,
+          );
         Object.assign(n, {
           x: origin.x + saved.x,
           y: origin.y + saved.y,
@@ -277,6 +314,10 @@ function arrangeProjects(graph, state, allNodes, query) {
       continue;
     }
     Object.assign(rect, { x: origin.x, y: origin.y });
+    // A folded frame stays where it was when it was folded, even when its
+    // cards were placed away from the frame's origin.
+    const fold = state.collapsed[f.id];
+    if (f.folded && fold?.x != null) Object.assign(rect, { x: fold.x, y: fold.y });
     if (f.members.length) {
       // A frame always fits snugly around its cards, never leaving empty space.
       const a = bounds(f.members);

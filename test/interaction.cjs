@@ -25,7 +25,7 @@ const aggregateUsage=rows=>{
   const model={provider:"Codex",model:"gpt-6.3-astra",costUsd:7.25*n,totalTokens:1200000*n,records:n,unpricedRecords:0};
   return {...model,providers:[model],models:[model],uncachedInputTokens:250000*n,cachedInputTokens:800000*n,cacheCreationTokens:0,outputTokens:150000*n,reasoningTokens:16000*n,sessions:8*n,costQuality:{unpricedShare:0},contractMismatches:[],duplicateSources:rows.slice(1)};
 };
-window.calls=[];window.attached=[];
+window.calls=[];window.attached=[];window.sessionCount=0;
 const shellAtom={_tag:"Success",value:{status:"running",output:{chunks:[{startOffset:0,data:"fleet$ "}],nextOffset:7}}};
 install({
   terminal:{attach:({environmentId,input})=>{attached.push({environmentId,...input});return shellAtom},write:"write",resize:"resize",close:"close",open:"open",observe:()=>({})},
@@ -42,7 +42,9 @@ install({
   loadBrowser:async()=>({access:async()=>({}),painter:(canvas,ready)=>({paint:ready,stop:()=>{}}),
     connect:(input,handlers)=>{window.feed=input;window.feeds++;handlers.onFrame();return {stop:()=>window.feeds--}}}),
   aggregateUsage,
-store:{get:a=>a,subscribe:(a,fn)=>{const listener=()=>fn();notify.add(listener);return ()=>notify.delete(listener)}},projects:{projectsAtom:[{environmentId:'A',id:0,title:'T3 Code',workspaceRoot:'/example'},...Array.from({length:10},(_,i)=>({environmentId:'B',id:'r'+i,title:'Repo '+(i+1),workspaceRoot:'/srv/repo-'+(i+1)}))]},machines:{environmentsAtom:hosts},threads:{visibleThreadShellsAtom:rows},config:{usageSummary:q=>{reports.push(q);return q.environmentId==="C"?{_tag:"Failure"}:{_tag:"Success",value:{sources:[{status:"ok"}]}}},liveHostResources:()=>load,configValueAtom:()=>({settings:{enableDeviceSupport:true},providers:[{instanceId:'Codex',usageLimits:{windows:[{label:'Weekly',usedPercent:35}]}}]})},git:{status:()=>({_tag:'Success',value:{refName:'main',pr:{number:125,state:'open',title:'Feature'},workingTree:{files:[{path:'src/board.ts',insertions:9,deletions:1}],insertions:9,deletions:1}}})},detail:{threadAtom:({threadId})=>threadId==='6'?{projection:{providerThreads:[],visibleTurnItems:[{item:{type:'user_message',text:'Add step images to the recipe details page and keep the layout tidy on small screens.'}},...Array.from({length:3},(_,i)=>({item:{type:'assistant_message',text:'Update '+(i+1)+': '+'The isolated check caught a few changes that landed in the wrong place while I was separating the files. '.repeat(3)}}))]}}:({projection:{providerThreads:[{id:threadId,contextUsage:{usedTokens:24000,maxTokens:128000}}],visibleTurnItems:[{item:{type:'command_execution',input:'echo '+threadId,output:'output for '+threadId}}]}})},status:t=>t.hasPendingUserInput?'input':t.id==='3'?'limited':['6','7','8'].includes(t.id)?'idle':'working',router:{state:{location:{href:'/start'}},navigate:r=>{navs.push(r);if(r.params)window.destination=r.params}}});
+  newThread:(ref,o)=>{window.started=ref;window.startOptions=o;return Promise.resolve({draftId:'d1',threadId:'new'+(++window.sessionCount)})},
+  scratch:async env=>({environmentId:env,id:'scratch-'+env}),
+store:{get:a=>a,subscribe:(a,fn)=>{const listener=()=>fn();notify.add(listener);return ()=>notify.delete(listener)}},projects:{projectsAtom:[{environmentId:'A',id:0,title:'T3 Code',workspaceRoot:'/example'},...Array.from({length:10},(_,i)=>({environmentId:'B',id:'r'+i,title:'Repo '+(i+1),workspaceRoot:'/srv/repo-'+(i+1)}))]},machines:{environmentsAtom:hosts},threads:{visibleThreadShellsAtom:rows},config:{usageSummary:q=>{reports.push(q);return q.environmentId==="C"?{_tag:"Failure"}:{_tag:"Success",value:{sources:[{status:"ok"}]}}},liveHostResources:()=>load,configValueAtom:()=>({settings:{enableDeviceSupport:true},providers:[{instanceId:'Codex',usageLimits:{windows:[{label:'Weekly',usedPercent:35}]}}]})},git:{status:()=>({_tag:'Success',value:{refName:'main',pr:{number:125,state:'open',title:'Feature'},workingTree:{files:[{path:'src/board.ts',insertions:9,deletions:1}],insertions:9,deletions:1}}})},detail:{threadAtom:({threadId})=>threadId==='6'?{projection:{providerThreads:[],visibleTurnItems:[{item:{type:'user_message',text:'Add step images to the recipe details page and keep the layout tidy on small screens.'}},...Array.from({length:3},(_,i)=>({item:{type:'assistant_message',text:'Update '+(i+1)+': '+'The isolated check caught a few changes that landed in the wrong place while I was separating the files. '.repeat(3)}}))]}}:({projection:{providerThreads:[{id:threadId,contextUsage:{usedTokens:24000,maxTokens:128000}}],visibleTurnItems:[{item:{type:'command_execution',input:'echo '+threadId,output:'output for '+threadId}}]}})},status:t=>t.hasPendingUserInput?'input':t.id==='3'?'limited':['6','7','8','9'].includes(t.id)?'idle':'working',router:{state:{location:{href:'/start'}},navigate:r=>{navs.push(r);if(r.params)window.destination=r.params}}});
 window.rows=rows;
 </script></body></html>`;
 (async () => {
@@ -398,8 +400,28 @@ window.rows=rows;
       await page.mouse.move(x + dx, y + dy, { steps: 10 });
       await page.mouse.up();
     };
-    await drag(root.locator(".meta"), 100, -55);
-    await root.getByLabel("Unpin and reset position").waitFor();
+    // Wires follow a card while it is dragged, and release changes nothing
+    // further: what the drag shows is where everything lands.
+    const wires = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll(".wires path")].map((p) => p.getAttribute("d")),
+      );
+    const startWires = await wires();
+    {
+      const b = await root.locator(".meta").boundingBox();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 2 + 60, b.y + b.height / 2 - 30, { steps: 6 });
+      await page.mouse.move(b.x + b.width / 2 + 100, b.y + b.height / 2 - 55, { steps: 6 });
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const during = await wires();
+      assert.notDeepEqual(during, startWires, "wires move during the drag");
+      const box = await root.boundingBox();
+      await page.mouse.up();
+      await root.getByLabel("Unpin and reset position").waitFor();
+      assert.deepEqual(await wires(), during, "release keeps the previewed wires");
+      assert.deepEqual(await root.boundingBox(), box);
+    }
     const before = await root.boundingBox();
     await drag(root.locator(".resize"), 44, 30);
     assert.ok((await root.boundingBox()).width > before.width + 40);
@@ -528,6 +550,103 @@ window.rows=rows;
     const pb = await placed.boundingBox();
     assert.ok(Math.abs(pb.x + pb.width / 2 - 640) < 30 && Math.abs(pb.y - 420) < 60);
     await snap("shelf");
+
+    // Right-click empty canvas ▸ New session ▸ machine ▸ project opens T3's
+    // draft in the quick view. The thread lands where the menu was opened.
+    const emptySpot = () =>
+      page.evaluate(() => {
+        const d = document.querySelector("#t3-fleet");
+        for (let y = 200; y < 760; y += 40)
+          for (let x = 120; x < 1100; x += 40) {
+            const hit = document.elementFromPoint(x, y);
+            if (hit === d || hit?.matches(".board,.wires")) {
+              // Room for a whole card around the point.
+              const clear = [[-160, -40], [160, -40], [-160, 160], [160, 160]].every(
+                ([dx, dy]) => {
+                  const h = document.elementFromPoint(x + dx, y + dy);
+                  return h === d || h?.matches(".board,.wires");
+                },
+              );
+              if (clear) return { x, y };
+            }
+          }
+        return null;
+      });
+    const spot = await emptySpot();
+    assert.ok(spot, "found empty canvas");
+    const viewBefore = await page.evaluate(() => document.querySelector(".board").style.transform);
+    await page.mouse.click(spot.x, spot.y, { button: "right" });
+    await page.getByRole("menuitem", { name: "New session" }).hover();
+    const hostsMenu = page.locator(".ctx.sub").first();
+    await hostsMenu.getByRole("menuitem", { name: "MacBook Pro" }).hover();
+    const projectMenu = page.locator(".ctx.sub").nth(1);
+    assert.deepEqual(await projectMenu.locator("button span").allTextContents(), ["T3 Code", "Scratch"]);
+    await projectMenu.getByRole("menuitem", { name: "T3 Code" }).click();
+    await frame.getByText("New session").waitFor();
+    assert.deepEqual(await page.evaluate(() => window.started), { environmentId: "A", projectId: 0 });
+    assert.equal(await page.evaluate(() => window.startOptions.replace), true);
+    await page.mouse.click(20, 500); // click outside
+    await frame.waitFor({ state: "hidden" });
+    await page.evaluate(() => {
+      rows.push({id:'new1',title:'Fresh session',source:{},environmentId:'A',projectId:0,modelSelection:{model:'m'},updatedAt:new Date().toISOString(),latestRun:{status:'running'},lineage:{}});
+      notify.forEach((f) => f());
+    });
+    const fresh = page.locator(".node", { hasText: "Fresh session" });
+    await fresh.waitFor();
+    const fb = await fresh.boundingBox();
+    assert.ok(Math.abs(fb.x + fb.width / 2 - spot.x) < 30 && Math.abs(fb.y - spot.y) < 60, "new session sits where the menu opened");
+    assert.equal(await page.evaluate(() => document.querySelector(".board").style.transform), viewBefore, "the view never moves");
+    // Scratch on another machine opens that machine's scratch project.
+    await page.mouse.click(spot.x, spot.y + 250, { button: "right" });
+    await page.getByRole("menuitem", { name: "New session" }).hover();
+    await hostsMenu.getByRole("menuitem", { name: "Build server" }).hover();
+    await page.locator(".ctx.sub").nth(1).getByRole("menuitem", { name: "Scratch" }).click();
+    await frame.getByText("New session").waitFor();
+    assert.deepEqual(await page.evaluate(() => window.started), { environmentId: "B", projectId: "scratch-B" });
+    await page.mouse.click(20, 500);
+    await frame.waitFor({ state: "hidden" });
+    // Project view: right-click a project's frame to start a session in it.
+    await page.getByTitle("Group by project").click();
+    const projectFrame = page.locator(".frame", { hasText: "T3 Code" });
+    await projectFrame.locator(".bar strong").click({ button: "right" });
+    const inProject = page.getByRole("menuitem", { name: "New session in T3 Code" });
+    assert.equal(await page.locator(".ctx:not(.sub) button span").first().textContent(), "New session in T3 Code");
+    await inProject.click();
+    await frame.getByText("New session").waitFor();
+    assert.deepEqual(await page.evaluate(() => window.started), { environmentId: "A", projectId: 0 });
+    await page.mouse.click(20, 500);
+    await frame.waitFor({ state: "hidden" });
+    // Dropping a thread from the shelf in project view never moves the view.
+    await page.evaluate(() => {
+      rows.push({id:'9',title:'Shelf to frame',source:{},environmentId:'B',projectId:'r3',modelSelection:{model:'m'},updatedAt:new Date().toISOString(),latestRun:{status:'completed'},lineage:{}});
+      notify.forEach((f) => f());
+    });
+    const shelfChip = page.locator(".shelf .chip", { hasText: "Shelf to frame" });
+    await shelfChip.waitFor();
+    const projectView = await page.evaluate(() => document.querySelector(".board").style.transform);
+    const framesBefore = await page.evaluate(() =>
+      [...document.querySelectorAll(".frame")].map((f) => f.style.transform),
+    );
+    const drop = await emptySpot();
+    const sb = await shelfChip.boundingBox();
+    await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(drop.x, drop.y, { steps: 12 });
+    await page.mouse.up();
+    const dropped = page.locator(".node", { hasText: "Shelf to frame" });
+    await dropped.waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await page.evaluate(() => document.querySelector(".board").style.transform), projectView);
+    const db = await dropped.boundingBox();
+    assert.ok(Math.abs(db.x + db.width / 2 - drop.x) < 30 && Math.abs(db.y - drop.y) < 60, "lands at the drop point in a new frame");
+    assert.deepEqual(
+      (await page.evaluate(() => [...document.querySelectorAll(".frame")].map((f) => f.style.transform))).slice(0, framesBefore.length),
+      framesBefore,
+      "other frames stay put",
+    );
+    await page.locator(".frame", { hasText: "Repo 4" }).waitFor();
+    await page.getByTitle("Group by project").click();
+    console.log("live drag, new session and project drop passed");
 
     await page.locator(".summary button").click();
     await page.locator(".requests").getByText("Index local workspaces").click();

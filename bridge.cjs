@@ -182,14 +182,61 @@ module.exports = function attach(directory, revision, html) {
     path.join(assets, device.file),
     "\nexport {" + stream + " as fleetStream};\n",
   );
+  // New sessions use T3's own "new thread" action: a draft for a project,
+  // opened in the router. Scratch sessions first open the machine's scratch
+  // project. Both are optional: without them Fleet hides "New session".
+  let sessions = "",
+    draftImport = "";
+  try {
+    const opener =
+      /function ([\w$]+)\([\w$]+\)\{let [\w$]+=\(\)=>\{let [\w$]+=[\w$]+\.state\.matches\[/;
+    for (const name of files) {
+      if (!name.endsWith(".js")) continue;
+      const code = fs.readFileSync(path.join(assets, name), "utf8");
+      if (
+        !code.includes("getDraftSessionByLogicalProjectKey") ||
+        !code.includes("/draft/$draftId")
+      )
+        continue;
+      const local = code.match(opener)?.[1];
+      const exported =
+        local &&
+        code
+          .slice(code.lastIndexOf("export{"))
+          .match(
+            new RegExp("[,{]" + escaped(local) + " as ([\\w$]+)[,}]"),
+          )?.[1];
+      if (!exported) continue;
+      const at = server.code.indexOf("startScratchThread:async");
+      const start = server.code.lastIndexOf("function ", at);
+      const scratch =
+        at > 0 && server.code.slice(start, at).includes("registry")
+          ? server.code.slice(start).match(/^function ([\w$]+)\(/)?.[1]
+          : null;
+      const scratchExport =
+        scratch &&
+        server.code
+          .slice(server.code.lastIndexOf("export{"))
+          .match(
+            new RegExp("[,{]" + escaped(scratch) + " as ([\\w$]+)[,}]"),
+          )?.[1];
+      draftImport = `, import("./${name}")`;
+      sessions =
+        `newThread: (ref, options) => draft.${exported}(${router})(ref, options),` +
+        (scratchExport
+          ? ` scratch: env => server.${scratchExport}({ environments: () => [], primaryEnvironmentId: () => null, registry: ${store}, handleNewThread: async () => null }).openScratchProject(env),`
+          : "");
+      break;
+    }
+  } catch {}
   const link = `
-;Promise.all([import("/board-${revision}.js"), import("./${chunk}"), import("./${server.file}")]).then(([ui, deps, server]) =>
+;Promise.all([import("/board-${revision}.js"), import("./${chunk}"), import("./${server.file}")${draftImport}]).then(([ui, deps, server, draft]) =>
   ui.install({ store: ${store}, machines: ${machines}, threads: ${threads}, projects: ${projects},
     aggregateUsage: rows => deps.${aggregate}(rows, ${version}),
     previews: ${previews}, runtimeId: ${runtimeId},
     loadBrowser: () => import("./${browser.file}").then(m => ({access:m.${browserAccess}, painter:m.${painter}, connect:m.${connect}})),
     devices: server.${devices}, deviceAccess: server.${deviceAccess}, loadDevice: () => import("./${device.file}"),
-    ${gpu} ${shell} status: ${status}, router: ${router}, families: ${families}, config: ${config}, git: deps.${git}, detail: deps.${exported} })
+    ${gpu} ${shell} ${sessions} status: ${status}, router: ${router}, families: ${families}, config: ${config}, git: deps.${git}, detail: deps.${exported} })
 ).catch(error => console.error("Fleet unavailable", error));
 `;
   fs.appendFileSync(file, link);

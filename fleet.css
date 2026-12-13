@@ -45,8 +45,7 @@
   isolation: isolate;
   user-select: none;
   cursor: grab;
-  background: radial-gradient(circle, #ffffff1a 0.85px, transparent 1.15px) 0
-    0 / 24px 24px var(--bg);
+  background: var(--bg);
   font:
     13px/1.35 -apple-system,
     BlinkMacSystemFont,
@@ -252,6 +251,24 @@
   left: 0;
   transform-origin: 0 0;
   will-change: transform;
+}
+/* The dot grid is its own layer, oversized by one step on each side, and
+   moved with a transform, so panning never repaints the canvas. */
+#t3-fleet .grid {
+  position: absolute;
+  top: -64px;
+  left: -64px;
+  width: calc(100% + 128px);
+  height: calc(100% + 128px);
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(circle, #ffffff1a 0.85px, transparent 1.15px) 0
+    0 / 24px 24px;
+  will-change: transform;
+}
+/* A change inside one card never lays out the rest of the board. */
+#t3-fleet :is(.hub, .node, .frame, .tile) {
+  contain: layout style;
 }
 #t3-fleet.panning,
 #t3-fleet.panning .node {

@@ -259,7 +259,9 @@ export function filterGraph(
 export const HUB_HEIGHT = 108;
 export const W = 304,
   H = 184;
-export function layout(graph) {
+// Cards in `free` were placed by hand where they were dropped. They keep no
+// slot in the automatic flow, so adding one never shifts the other cards.
+export function layout(graph, free = new Set()) {
   const paths = [],
     cards = [],
     hubs = [];
@@ -285,7 +287,8 @@ export function layout(graph) {
     " " +
     to[1];
   for (const g of graph.groups) {
-    const count = g.roots.length;
+    const roots = g.roots.filter((n) => !free.has(n.id));
+    const count = roots.length;
     const fan = count <= 3 && (graph.groups.length === 1 || count === 1);
     const cols = fan
       ? count
@@ -328,7 +331,8 @@ export function layout(graph) {
       }
       return bottom;
     };
-    for (const n of g.roots) {
+    for (const n of g.roots) if (free.has(n.id)) place(n, x, 0, 0);
+    for (const n of roots) {
       const col = rows.indexOf(Math.min(...rows)),
         y = rows[col];
       const left = x + (fan ? 0 : 28) + col * (W + 56),
@@ -410,7 +414,7 @@ export const FRAME_PAD = 22,
   FRAME_HEAD = 64;
 const hash = (id) =>
   [...id].reduce((i, c) => (31 * i + c.charCodeAt(0)) >>> 0, 0) % 4;
-export function layoutProjects(graph, collapsed = {}) {
+export function layoutProjects(graph, collapsed = {}, free = new Set()) {
   const hubs = [],
     frames = [],
     cards = [];
@@ -433,11 +437,12 @@ export function layoutProjects(graph, collapsed = {}) {
       const folded = !loose && !!collapsed[id],
         color = hash(id),
         members = [];
+      const grid = roots.filter((n) => !free.has(n.id)).length;
       const cols = folded
         ? 1
-        : roots.length <= 2
-          ? roots.length
-          : Math.min(3, Math.ceil(Math.sqrt(roots.length / 1.3)));
+        : grid <= 2
+          ? Math.max(1, grid)
+          : Math.min(3, Math.ceil(Math.sqrt(grid / 1.3)));
       const heights = Array(cols).fill(0);
       const place = (n, left, top, depth) => {
         Object.assign(n, {
@@ -461,14 +466,23 @@ export function layoutProjects(graph, collapsed = {}) {
       };
       if (!folded)
         for (const n of roots) {
+          if (free.has(n.id)) {
+            place(n, 0, 0, 0);
+            continue;
+          }
           const col = heights.indexOf(Math.min(...heights));
           heights[col] = place(n, col * (W + 24), heights[col], 0) + 24;
         }
-      const inner = folded ? 0 : Math.max(...heights) - 24;
+      const inner = folded ? 0 : Math.max(0, Math.max(...heights) - 24);
+      // A frame dropped at a spot, or a loose block with only dropped cards,
+      // sits where it was placed and keeps no slot in the rows.
+      const placed =
+        free.has(id) || (loose && roots.every((n) => free.has(n.id)));
       return {
         id,
         env: g.id,
         loose,
+        placed,
         name: roots[0].project,
         host: g.name,
         color,
@@ -490,6 +504,17 @@ export function layoutProjects(graph, collapsed = {}) {
       rowH = 0,
       width = 0;
     for (const b of list) {
+      if (b.placed) {
+        b.x = x;
+        b.y = HUB_HEIGHT + 64;
+        for (const n of b.members) {
+          n.x += b.x + b.pad;
+          n.y += b.y + b.head;
+        }
+        frames.push(b);
+        cards.push(...b.members);
+        continue;
+      }
       if (rx && rx + b.w > wrap) {
         rx = 0;
         ry += rowH + 32;

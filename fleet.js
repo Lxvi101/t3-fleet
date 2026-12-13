@@ -1,4 +1,13 @@
-import { readGraph, filterGraph, live, key, H, W } from "./graph.js";
+import {
+  readGraph,
+  filterGraph,
+  live,
+  key,
+  H,
+  W,
+  FRAME_PAD,
+  FRAME_HEAD,
+} from "./graph.js";
 
 import {
   arrange,
@@ -153,6 +162,7 @@ export function install(api) {
   dialog.tabIndex = -1;
   document.body.append(dialog);
   dialog.innerHTML = `
+    <div class="grid" aria-hidden="true"></div>
     <div class="board"></div>
     <header>
       <button data-action="back" title="Back to T3 Code (Esc)" aria-label="Back to T3 Code">${svg("back")}</button>
@@ -286,13 +296,33 @@ export function install(api) {
   wires.setAttribute("aria-hidden", "true");
   board.append(wires);
 
+  // Panning only moves two composited layers: the board and the dot grid.
+  // Nothing is repainted unless the zoom changes.
+  const grid = $(".grid"),
+    zoomLabel = $('[data-action="reset"]');
+  let gridScale = 0,
+    paintRequest = 0;
   function transform() {
     board.style.transform = `translate3d(${x}px,${y}px,0) scale(${z})`;
-    dialog.style.backgroundPosition = `${x}px ${y}px`;
-    dialog.style.backgroundSize = `${24 * z}px ${24 * z}px`;
-    $('[data-action="reset"]').textContent = Math.round(z * 100) + "%";
-    board.classList.toggle("overview", z < 0.52);
+    const step = 24 * z,
+      wrap = (v) => (((v + 64) % step) + step) % step;
+    if (gridScale !== z) {
+      gridScale = z;
+      grid.style.backgroundSize = `${step}px ${step}px`;
+      const label = Math.round(z * 100) + "%";
+      if (zoomLabel.textContent !== label) zoomLabel.textContent = label;
+      board.classList.toggle("overview", z < 0.52);
+    }
+    grid.style.transform = `translate3d(${wrap(x)}px,${wrap(y)}px,0)`;
     placePanel();
+  }
+  // Pointer and wheel input can arrive several times per frame.
+  function requestTransform() {
+    if (paintRequest) return;
+    paintRequest = requestAnimationFrame(() => {
+      paintRequest = 0;
+      transform();
+    });
   }
   function fit(all = fullFit) {
     fullFit = all;
@@ -374,8 +404,8 @@ export function install(api) {
     }
   }
 
-  let previousShape = "",
-    previousHosts = "";
+  let previousHosts = "",
+    arranged = null;
   function render() {
     if (!dialog.open || drag) return;
     try {
@@ -424,6 +454,8 @@ export function install(api) {
         machine.value,
         pins,
       );
+      const settled = settlePending(graph);
+      arranged = { filtered, nodes: graph.nodes, query: search.value };
       surface = arrange(filtered, state, graph.nodes, search.value);
       $('[data-action="groups"]').setAttribute(
         "aria-pressed",
@@ -481,6 +513,7 @@ export function install(api) {
         online,
       );
       drawSurface(graph, projections, online);
+      for (const id of settled) flash(elements.get(id));
       drawShelf(graph, online);
       if ($(".quota").hidden) usagePanelView.close();
       else
@@ -514,22 +547,37 @@ export function install(api) {
       $(".empty button").textContent = "Retry";
     }
   }
+  // Writes only what changed, so a drag that moves one card touches one card.
   function place(el, b) {
     if (el === expandedTile) return;
-    el.style.transform = `translate(${b.x}px,${b.y}px)`;
-    el.style.width = b.w + "px";
-    el.style.height = b.h + "px";
+    const t = `translate(${b.x}px,${b.y}px)`,
+      w = b.w + "px",
+      h = b.h + "px";
+    if (el._t !== t) el.style.transform = el._t = t;
+    if (el._w !== w) el.style.width = el._w = w;
+    if (el._h !== h) el.style.height = el._h = h;
   }
+  function unplace(el) {
+    el.style.transform = el.style.width = el.style.height = "";
+    el._t = el._w = el._h = null;
+  }
+  // Wires are kept as elements and only their changed attributes are set,
+  // so they can follow a drag every frame.
   function drawWires() {
-    const shape = JSON.stringify(surface.paths);
-    if (shape === previousShape) return;
-    previousShape = shape;
-    wires.innerHTML = surface.paths
-      .map(
-        (p) =>
-          `<path data-color="${p.color}" d="${p.d}" class="${p.remote ? "remote" : p.active ? "lit" : ""}"/>`,
-      )
-      .join("");
+    const list = surface.paths;
+    if (wires.childElementCount !== list.length)
+      wires.replaceChildren(
+        ...list.map(() =>
+          document.createElementNS("http://www.w3.org/2000/svg", "path"),
+        ),
+      );
+    list.forEach((p, i) => {
+      const el = wires.children[i],
+        cls = p.remote ? "remote" : p.active ? "lit" : "";
+      if (el._d !== p.d) el.setAttribute("d", (el._d = p.d));
+      if (el._c !== p.color) el.setAttribute("data-color", (el._c = p.color));
+      if (el._k !== cls) el.setAttribute("class", (el._k = cls));
+    });
   }
   function update(el, html) {
     if (el._html === html) return;
@@ -723,7 +771,7 @@ export function install(api) {
     el.classList.remove("pop", "expanded");
     el.removeAttribute("role");
     el.removeAttribute("aria-label");
-    el.style.transform = el.style.width = el.style.height = "";
+    unplace(el);
     tileTools(el, t);
     board.append(el);
     elements.set(t.id, el);
@@ -783,7 +831,7 @@ export function install(api) {
     el.classList.toggle("expanded", on);
     if (on) {
       expandedTile = el;
-      el.style.transform = el.style.width = el.style.height = "";
+      unplace(el);
       dialog.append(el);
     } else {
       expandedTile = null;
@@ -1133,9 +1181,99 @@ export function install(api) {
       };
     });
   }
-  function canvasMenu(at) {
+  // New sessions start as a T3 draft in the quick view, so the first
+  // message can be written without leaving the canvas. Once it is sent, the
+  // thread appears where the menu was opened.
+  const canStart = () => typeof api.newThread === "function";
+  const projectsOn = (env) =>
+    store
+      .get(projects.projectsAtom)
+      .filter(
+        (p) =>
+          p.environmentId === env &&
+          !p.isScratch &&
+          !p.archivedAt &&
+          !p.deletedAt,
+      )
+      .sort((a, b) => String(a.title).localeCompare(String(b.title)));
+  async function startSession(env, projectId, at, rect, label) {
+    const host = hostsNow.find((h) => h.id === env);
+    try {
+      let id = projectId;
+      if (id == null) {
+        const scratch = store
+          .get(projects.projectsAtom)
+          .find((p) => p.environmentId === env && p.isScratch && !p.archivedAt);
+        id = scratch?.id ?? (await api.scratch?.(env))?.id;
+        if (id == null) throw Error("No scratch space on " + host?.name + ".");
+      }
+      const ref = { environmentId: env, projectId: id };
+      openPeek(
+        {
+          id: "new:" + env,
+          title: "New session",
+          host: host?.name,
+          project: label || "Scratch",
+          state: "Idle",
+        },
+        rect,
+        () =>
+          api.newThread(ref, { replace: true }).then((made) => {
+            if (!made?.threadId) return;
+            state.pending[key(env, made.threadId)] = { at, t: Date.now() };
+            save();
+          }),
+      );
+    } catch (error) {
+      notify("Couldn’t start a session. " + (error?.message || ""));
+    }
+  }
+  function sessionChoices(at, rect) {
+    const forHost = (h) => {
+      const list = projectsOn(h.id);
+      const items = list.map((p) => {
+        const name = p.title || folderName(p.workspaceRoot);
+        return {
+          label: name,
+          icon: "folder",
+          run: () => startSession(h.id, p.id, at, rect, name),
+        };
+      });
+      if (items.length) items.push("-");
+      items.push({
+        label: "Scratch",
+        hint: "No project",
+        icon: "note",
+        run: () => startSession(h.id, null, at, rect),
+      });
+      return { items, filter: list.length > 7 ? "Filter " + h.name + " projects" : null };
+    };
+    // One machine: skip straight to its projects.
+    if (hostsNow.length === 1) return forHost(hostsNow[0]);
+    return {
+      items: hostsNow.map((h) => ({
+        label: h.name,
+        icon: /book|laptop/i.test(h.name) ? "laptop" : "computer",
+        hint: h.online ? "" : "Offline",
+        disabled: !h.online,
+        ...forHost(h),
+      })),
+      filter: null,
+    };
+  }
+  function canvasMenu(at, rect) {
     const shells = canShell(api) && hostsNow.some((h) => h.online);
+    const starts = canStart() && hostsNow.some((h) => h.online);
+    const sessions = starts ? sessionChoices(at, rect) : { items: [] };
     return [
+      {
+        label: "New session",
+        icon: "plus",
+        disabled: !starts,
+        items: sessions.items,
+        filter: sessions.filter,
+      },
+      "-",
       { label: "Note", icon: "note", run: () => addFree(freeAt("note", at)) },
       {
         label: "Web preview",
@@ -1183,6 +1321,21 @@ export function install(api) {
       "-",
     ];
     if (!n.native) {
+      const [env, projectId] = JSON.parse(n.projectKey);
+      items.push({
+        label: "New session here",
+        icon: "plus",
+        hint: n.project || "Scratch",
+        disabled: !canStart() || !online,
+        run: () =>
+          startSession(
+            env,
+            n.project ? projectId : null,
+            { x: n.x + n.w + 34 + W / 2, y: n.y + 30 },
+            el.getBoundingClientRect(),
+            n.project,
+          ),
+      });
       items.push(
         {
           label: "Terminal here",
@@ -1220,14 +1373,29 @@ export function install(api) {
     e.preventDefault();
     if (!surface) return;
     const at = { x: (e.clientX - x) / z, y: (e.clientY - y) / z };
+    const rect = {
+      left: e.clientX - 80,
+      top: e.clientY - 50,
+      width: 160,
+      height: 100,
+    };
     const card = e.target.closest(".node");
     const frame = !card && e.target.closest(".frame");
-    let items = card ? cardMenu(card) : canvasMenu(at);
+    let items = card ? cardMenu(card) : canvasMenu(at, rect);
     if (frame) {
       const folded =
-        frame.querySelector(".bar button")?.getAttribute("aria-expanded") ===
-        "false";
+          frame.querySelector(".bar button")?.getAttribute("aria-expanded") ===
+          "false",
+        f = frame.box,
+        [, projectId] = JSON.parse(f.id),
+        online = hostsNow.some((h) => h.id === f.env && h.online);
       items = [
+        {
+          label: "New session in " + f.name,
+          icon: "plus",
+          disabled: !canStart() || !online,
+          run: () => startSession(f.env, projectId, at, rect, f.name),
+        },
         {
           label: folded ? "Expand project" : "Collapse project",
           icon: "expand",
@@ -1289,7 +1457,16 @@ export function install(api) {
       frame.animate(frames(fp, ""), options),
     ];
   }
-  function openPeek(n, from) {
+  function openPeek(
+    n,
+    from,
+    go = () =>
+      router.navigate({
+        to: "/$environmentId/$threadId",
+        params: n.ref,
+        replace: true,
+      }),
+  ) {
     closeMenu();
     closePanel();
     const first = !peek;
@@ -1315,11 +1492,13 @@ export function install(api) {
       .filter(Boolean)
       .join(" · ");
     bar.dataset.state = n.state;
-    void router.navigate({
-      to: "/$environmentId/$threadId",
-      params: n.ref,
-      replace: true,
-    });
+    Promise.resolve()
+      .then(go)
+      .catch((error) => {
+        console.error("Fleet quick view", error);
+        notify("T3 Code couldn’t open this. " + (error?.message || ""));
+        closePeek();
+      });
     // Two frames: T3 renders the new route, then the window grows in.
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
@@ -1517,27 +1696,137 @@ export function install(api) {
             .join(""),
     );
   }
-  // Drop a thread from the shelf where it was released. Normal mode keeps
-  // the exact spot. Project mode places it in its project's frame.
-  function placeThread(n, at) {
+  // Put a thread where it was dropped, without moving anything else or the
+  // view. In project view it joins its project's frame: dropped on or near
+  // the frame it stays at that spot, dropped elsewhere it is added below the
+  // frame's cards. A project with no frame yet gets one at the drop point.
+  // Returns where the card should fly from when it doesn't land at the drop.
+  function settle(n, at) {
     state.pins[n.id] = true;
-    if (!state.projects)
-      state.positions[n.id] = {
-        x: Math.round(at.x - W / 2),
-        y: Math.round(at.y - 30),
-        w: W,
-        h: H,
+    const spot = {
+      x: Math.round(at.x - W / 2),
+      y: Math.round(at.y - 30),
+      w: W,
+      h: H,
+      free: true,
+    };
+    if (!state.projects) {
+      state.positions[n.id] = spot;
+      return null;
+    }
+    if (!n.project) {
+      state.grouped[n.id] = { ...spot, frame: null };
+      return null;
+    }
+    const id = n.projectKey,
+      f = surface?.frames.find((f) => f.id === id);
+    if (!f) {
+      state.frames[id] = {
+        x: spot.x - FRAME_PAD,
+        y: spot.y - FRAME_HEAD,
+        free: true,
       };
+      state.grouped[n.id] = { ...spot, x: FRAME_PAD, y: FRAME_HEAD, frame: id };
+      return null;
+    }
+    delete state.collapsed[id];
+    // Keep the frame's cards exactly where they are.
+    const members = surface.cards.filter((c) => c.frame === id);
+    for (const c of members)
+      if (state.grouped[c.id]?.frame !== id)
+        state.grouped[c.id] = { ...geometry(c, f.origin), frame: id };
+    state.frames[id] = { ...f.origin };
+    const reach = 160;
+    if (
+      at.x > f.x - reach &&
+      at.x < f.x + f.w + reach &&
+      at.y > f.y - reach &&
+      at.y < f.y + f.h + reach
+    ) {
+      state.grouped[n.id] = { ...geometry(spot, f.origin), free: true, frame: id };
+      return null;
+    }
+    const left = members.length
+        ? Math.min(...members.map((c) => c.x))
+        : f.x + FRAME_PAD,
+      top = members.length
+        ? Math.max(...members.map((c) => c.y + c.h)) + 24
+        : f.y + FRAME_HEAD;
+    state.grouped[n.id] = {
+      ...spot,
+      ...geometry({ x: left, y: top, w: W, h: H }, f.origin),
+      frame: id,
+    };
+    return spot;
+  }
+  function flash(el) {
+    if (!el) return;
+    el.classList.remove("flash");
+    void el.offsetWidth;
+    el.classList.add("flash");
+  }
+  // Ease the view toward a spot instead of jumping there.
+  let glideRequest = 0;
+  function glide(tx, ty, duration = 420) {
+    cancelAnimationFrame(glideRequest);
+    const fx = x,
+      fy = y,
+      t0 = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - t0) / duration),
+        k = reduced() ? 1 : 1 - Math.pow(1 - t, 3);
+      x = fx + (tx - fx) * k;
+      y = fy + (ty - fy) * k;
+      transform();
+      if (t < 1) glideRequest = requestAnimationFrame(step);
+      else remember();
+    };
+    auto = false;
+    glideRequest = requestAnimationFrame(step);
+  }
+  function reveal(b) {
+    const shift = (start, length, min, max) =>
+      Math.max(min - start, Math.min(0, max - start - length));
+    const dx = shift(b.x * z + x, b.w * z, 24, dialog.clientWidth - 24),
+      dy = shift(b.y * z + y, b.h * z, 80, dialog.clientHeight - 84);
+    if (dx || dy) glide(x + dx, y + dy);
+  }
+  function placeThread(n, at) {
+    const from = settle(n, at);
     auto = false;
     save();
     render();
     const el = elements.get(n.id);
-    if (el) {
-      if (state.projects) expose(el.box);
-      el.classList.remove("flash");
-      void el.offsetWidth;
-      el.classList.add("flash");
+    if (!el) return;
+    if (from && !reduced()) {
+      // Show where it went: the card flies from the drop point to its frame.
+      el.animate(
+        [
+          { transform: `translate(${from.x}px,${from.y}px)` },
+          { transform: el.style.transform },
+        ],
+        { duration: 380, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" },
+      );
+      reveal(el.box);
     }
+    flash(el);
+  }
+  // New sessions are placed where they were asked for once T3 creates the
+  // thread, which happens when the first message is sent.
+  function settlePending(graph) {
+    const done = [];
+    let dirty = false;
+    for (const [id, p] of Object.entries(state.pending || {})) {
+      const n = graph.nodes.get(id);
+      if (n && surface) {
+        settle(n, p.at);
+        done.push(id);
+      } else if (Date.now() - p.t < 7 * 864e5) continue;
+      delete state.pending[id];
+      dirty = true;
+    }
+    if (dirty) save();
+    return done;
   }
   {
     const list = $(".shelf-list");
@@ -1754,7 +2043,9 @@ export function install(api) {
         `<div class="bar"><button aria-expanded="${!f.folded}" aria-label="${f.folded ? "Expand" : "Collapse"} project">${svg("expand")}</button><strong>${esc(f.name)}</strong><small>${f.count} ${f.count === 1 ? "thread" : "threads"}</small></div>`,
       );
       el.querySelector("button").onclick = () => {
-        state.collapsed[f.id] = !f.folded;
+        // Folding keeps the title bar exactly where it is.
+        if (f.folded) delete state.collapsed[f.id];
+        else state.collapsed[f.id] = { x: f.x, y: f.y };
         save();
         render();
       };
@@ -2197,7 +2488,7 @@ export function install(api) {
         auto = false;
         x -= e.deltaX;
         y -= e.deltaY;
-        transform();
+        requestTransform();
         remember();
       }
     },
@@ -2220,6 +2511,13 @@ export function install(api) {
       .closest(".node,.tile,.frame .bar")
       ?.closest(".node,.tile,.frame");
     const b = el?.box;
+    const kind = !el
+      ? null
+      : el.matches(".frame")
+        ? "frame"
+        : el.matches(".tile")
+          ? "tile"
+          : "card";
     drag = {
       id: e.pointerId,
       x: e.clientX,
@@ -2228,26 +2526,85 @@ export function install(api) {
       top: y,
       el,
       b,
+      kind,
       start: b && geometry(b),
       resize: e.target.matches(".resize"),
-      followers: [],
+      // Where the object is measured from, fixed for the whole drag.
+      origin:
+        kind === "frame" ? { ...b.origin } : kind === "card" ? origin(b) : null,
+      frame: kind === "card" ? (b.frame ?? null) : null,
+      owner:
+        kind === "tile"
+          ? surface.cards.find((n) => n.id === state.tiles[b.id]?.owner)
+          : null,
     };
-    if (el) {
-      for (const [id, other] of elements) {
-        if (el === other) continue;
-        const obj = other.box;
-        if (
-          (el.matches(".node") && obj.owner === b.id) ||
-          (el.matches(".frame") &&
-            (obj.frame === b.id ||
-              surface.cards.some(
-                (n) => n.id === obj.owner && n.frame === b.id,
-              )))
-        )
-          drag.followers.push([other, geometry(obj)]);
-      }
-    }
   };
+  // Write a drag's result into a board. The live preview writes into a copy
+  // every frame. Releasing writes the same result into the saved board.
+  function commit(target, d, final) {
+    const { b, g, start } = d;
+    if (d.kind === "frame") {
+      target.frames[b.id] = {
+        ...target.frames[b.id],
+        x: d.origin.x + g.x - start.x,
+        y: d.origin.y + g.y - start.y,
+      };
+      // A folded frame moves its bar, and its cards move with it.
+      if (target.collapsed[b.id]?.x != null)
+        target.collapsed[b.id] = { x: g.x, y: g.y };
+    } else if (d.kind === "tile") {
+      const saved = state.tiles[b.id],
+        t = final ? saved : { ...saved };
+      target.tiles[b.id] = t;
+      if (!d.owner) {
+        if (final) delete t.owner;
+      } else if (target.projects && d.owner.frame)
+        target.frames[d.owner.frame] = origin(d.owner);
+      Object.assign(t, geometry(g, d.owner || undefined));
+      t.last = { x: g.x, y: g.y };
+    } else {
+      target.pins[b.id] = true;
+      const spots = target.projects ? target.grouped : target.positions,
+        spot = geometry(g, d.origin);
+      // A dropped thread stays out of the automatic flow when moved again.
+      if (spots[b.id]?.free) spot.free = true;
+      if (target.projects) {
+        spots[b.id] = { ...spot, frame: d.frame };
+        if (d.frame) target.frames[d.frame] = { ...d.origin };
+      } else spots[b.id] = spot;
+    }
+  }
+  // While dragging, lay the board out again from a copy of the saved state.
+  // Wires, frames, attached panels and cards that make room all follow the
+  // pointer, exactly as they will look after release.
+  let previewRequest = 0;
+  function preview() {
+    previewRequest = 0;
+    if (!drag?.g || !arranged) return;
+    const next = {
+      ...state,
+      pins: { ...state.pins },
+      positions: { ...state.positions },
+      grouped: { ...state.grouped },
+      frames: { ...state.frames },
+      tiles: { ...state.tiles },
+      collapsed: { ...state.collapsed },
+    };
+    commit(next, drag, false);
+    surface = arrange(arranged.filtered, next, arranged.nodes, arranged.query);
+    const move = (id, box) => {
+      const el = elements.get(id);
+      if (!el) return;
+      el.box = box;
+      place(el, box);
+    };
+    for (const h of surface.hubs) move("host:" + h.id, h);
+    for (const f of surface.frames) move("group:" + f.id, f);
+    for (const n of surface.cards) move(n.id, n);
+    for (const t of surface.tiles) move(t.id, t);
+    drawWires();
+    placePanel();
+  }
   dialog.onpointermove = (e) => {
     if (!drag || drag.id !== e.pointerId) return;
     const dx = e.clientX - drag.x,
@@ -2257,58 +2614,38 @@ export function install(api) {
     moved = true;
     auto = false;
     dialog.classList.add("panning");
-    const { el, b, start, followers, resize } = drag;
+    const { el, start, resize } = drag;
     if (!el) {
       x = drag.left + dx;
       y = drag.top + dy;
-      transform();
+      requestTransform();
       return;
     }
     el.classList.add("moving");
-    if (resize) {
-      b.w = Math.max(266, start.w + dx / z);
-      b.h = Math.max(el.matches(".node") ? H : 160, start.h + dy / z);
-    } else {
-      b.x = start.x + dx / z;
-      b.y = start.y + dy / z;
-      for (const [child, initial] of followers)
-        place(child, {
-          ...initial,
-          x: initial.x + dx / z,
-          y: initial.y + dy / z,
-        });
-    }
-    place(el, b);
-    if (pop?.owner === b.id) placePanel();
+    drag.g = resize
+      ? {
+          ...start,
+          w: Math.max(266, start.w + dx / z),
+          h: Math.max(el.matches(".node") ? H : 160, start.h + dy / z),
+        }
+      : { ...start, x: start.x + dx / z, y: start.y + dy / z };
+    if (!previewRequest) previewRequest = requestAnimationFrame(preview);
   };
   dialog.onpointerup = dialog.onpointercancel = () => {
     if (!drag) return;
-    const { el, b, start } = drag;
+    const d = drag;
     drag = null;
+    cancelAnimationFrame(previewRequest);
+    previewRequest = 0;
     // A click on empty canvas dismisses the popover. Panning keeps it open.
-    if (!moved && !el) closePanel();
+    if (!moved && !d.el) closePanel();
     dialog.classList.remove("panning");
-    if (moved && el) {
-      el.classList.remove("moving");
-      if (el.matches(".frame")) {
-        state.frames[b.id] = {
-          x: b.origin.x + b.x - start.x,
-          y: b.origin.y + b.y - start.y,
-        };
-      } else if (el.matches(".tile")) {
-        const t = state.tiles[b.id],
-          owner = surface.cards.find((n) => n.id === t.owner);
-        if (!owner) delete t.owner;
-        else if (state.projects && owner.frame)
-          state.frames[owner.frame] = origin(owner);
-        Object.assign(t, geometry(b, owner));
-        t.last = { x: b.x, y: b.y };
-      } else {
-        state.pins[b.id] = true;
-        keep(b);
-        if (state.projects && b.frame) state.frames[b.frame] = origin(b);
+    if (moved && d.el) {
+      d.el.classList.remove("moving");
+      if (d.g) {
+        commit(state, d, true);
+        save();
       }
-      save();
     }
     if (!moved) queue();
     if (moved) {

@@ -314,3 +314,91 @@ test("project frames hug their cards and ignore spots saved in another frame", (
   assert.equal(frame.y, card.y - 64);
   assert.equal(frame.h, card.h + 64 + 22);
 });
+
+test("a dropped thread keeps no slot in the automatic layout, so nothing else moves", () => {
+  const node = (i, extra) => [
+    key("a", i),
+    { id: key("a", i), env: "a", projectKey: key("a", "web"), project: "Web", title: i, state: "Running", children: [], ...extra },
+  ];
+  const nodes = new Map(["1", "2", "3"].map((i) => node(i)));
+  const view = (s, list = nodes) =>
+    arrange(filterGraph({ hosts: [{ id: "a" }], nodes: list }, "live", ""), s, list);
+  const spots = (v, ids) =>
+    v.cards.filter((n) => ids.includes(n.title)).map((n) => [n.title, n.x, n.y]);
+  for (const projects of [false, true]) {
+    const s = newBoard();
+    s.projects = projects;
+    const before = spots(view(s), ["1", "2", "3"]);
+    // Thread 0 is dropped from the shelf far away from the others.
+    const more = new Map([node("0"), ...nodes]);
+    const at = { x: 4000, y: 3000, w: 304, h: 184, free: true };
+    s.pins[key("a", "0")] = true;
+    if (projects) {
+      s.grouped[key("a", "0")] = { ...at, frame: null };
+    } else s.positions[key("a", "0")] = at;
+    // In project mode a dropped thread with a project joins a frame, so drop
+    // a scratch thread instead to check the loose path.
+    if (projects) more.get(key("a", "0")).project = "";
+    if (projects) more.get(key("a", "0")).projectKey = key("a", "scratch");
+    const after = view(s, more);
+    assert.deepEqual(spots(after, ["1", "2", "3"]), before, projects ? "projects" : "normal");
+    const dropped = after.cards.find((n) => n.title === "0");
+    assert.deepEqual([dropped.x, dropped.y], [4000, 3000]);
+  }
+});
+
+test("a frame dropped at a spot keeps other frames still and its subagents follow", () => {
+  const s = newBoard();
+  s.projects = true;
+  const child = { id: key("a", "c"), env: "a", parent: key("a", "0"), projectKey: key("a", "new"), project: "New", title: "c", state: "Running", children: [] };
+  const nodes = new Map([
+    [key("a", "1"), { id: key("a", "1"), env: "a", projectKey: key("a", "web"), project: "Web", title: "1", state: "Running" }],
+    [key("a", "2"), { id: key("a", "2"), env: "a", projectKey: key("a", "api"), project: "Api", title: "2", state: "Running" }],
+  ]);
+  const view = (list) => arrange(filterGraph({ hosts: [{ id: "a" }], nodes: list }, "live", ""), s, list);
+  const frames = (v) => v.frames.filter((f) => f.id !== key("a", "new")).map((f) => [f.id, f.x, f.y]);
+  const before = frames(view(nodes));
+  const more = new Map([
+    [key("a", "0"), { id: key("a", "0"), env: "a", projectKey: key("a", "new"), project: "New", title: "0", state: "Running" }],
+    [child.id, child],
+    ...nodes,
+  ]);
+  s.pins[key("a", "0")] = true;
+  s.frames[key("a", "new")] = { x: 2000, y: 1500, free: true };
+  s.grouped[key("a", "0")] = { x: 22, y: 64, w: 304, h: 184, frame: key("a", "new"), free: true };
+  const v = view(more);
+  assert.deepEqual(frames(v), before);
+  const root = v.cards.find((n) => n.title === "0"),
+    sub = v.cards.find((n) => n.title === "c"),
+    frame = v.frames.find((f) => f.id === key("a", "new"));
+  assert.deepEqual([root.x, root.y], [2022, 1564]);
+  assert.ok(sub.y > root.y + root.h && sub.x >= root.x && sub.x < root.x + 60, "subagent sits under its root");
+  assert.ok(sub.y + sub.h < frame.y + frame.h, "and inside the frame");
+  // Arranging the same graph twice, as a drag preview does, is stable.
+  const again = view(more);
+  assert.deepEqual(again.cards.map((n) => [n.id, n.x, n.y]), v.cards.map((n) => [n.id, n.x, n.y]));
+  assert.deepEqual(again.paths.map((p) => p.d), v.paths.map((p) => p.d));
+});
+
+test("folding a frame keeps its title bar where it was", () => {
+  const s = newBoard();
+  s.projects = true;
+  const id = key("a", "1"),
+    frame = key("a", "web");
+  const nodes = new Map([[id, { id, env: "a", projectKey: frame, project: "Web", title: "1", state: "Running" }]]);
+  const view = () => arrange(filterGraph({ hosts: [{ id: "a" }], nodes }, "live", ""), s, nodes);
+  // The card was dragged far from where the frame started.
+  s.frames[frame] = { x: 0, y: 200 };
+  s.grouped[id] = { x: 900, y: 700, w: 304, h: 184, frame };
+  const open = view().frames[0];
+  s.collapsed[frame] = { x: open.x, y: open.y };
+  const folded = view().frames[0];
+  assert.equal(folded.folded, true);
+  assert.deepEqual([folded.x, folded.y], [open.x, open.y]);
+  delete s.collapsed[frame];
+  const again = view().frames[0];
+  assert.deepEqual([again.x, again.y], [open.x, open.y]);
+  // Older boards stored `true`: those still fold at the frame's origin.
+  s.collapsed[frame] = true;
+  assert.deepEqual([view().frames[0].x, view().frames[0].y], [0, 200]);
+});
