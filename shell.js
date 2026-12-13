@@ -17,7 +17,38 @@ export function newShell(env, cwd, label) {
   };
 }
 
-export function shellPanel(body, api, tile) {
+const rgb = (hex) => ({
+  r: parseInt(hex.slice(1, 3), 16),
+  g: parseInt(hex.slice(3, 5), 16),
+  b: parseInt(hex.slice(5, 7), 16),
+});
+const palette = (colors) => colors.map(rgb);
+// Fleet's own terminal palettes, so a terminal matches the canvas instead of
+// whatever appearance T3 happens to use.
+export const shellThemes = {
+  dark: {
+    background: rgb("#0f1110"),
+    foreground: rgb("#dde1db"),
+    cursor: rgb("#9fe3c0"),
+    selectionBackground: "rgba(159, 227, 192, 0.24)",
+    palette: palette([
+      "#1d201e", "#ff7b72", "#7ee2a8", "#f2cc60", "#79b8ff", "#d2a8ff", "#76e3ea", "#c9d1d9",
+      "#6e7681", "#ffa198", "#a6f0c6", "#f8e3a1", "#a5d6ff", "#e2c5ff", "#b3f0ff", "#f0f6fc",
+    ]),
+  },
+  light: {
+    background: rgb("#fbfbf9"),
+    foreground: rgb("#1f2320"),
+    cursor: rgb("#2f6f4e"),
+    selectionBackground: "rgba(47, 111, 78, 0.18)",
+    palette: palette([
+      "#24292f", "#cf222e", "#116329", "#7d4e00", "#0550ae", "#8250df", "#1b7c83", "#6e7781",
+      "#57606a", "#a40e26", "#1a7f37", "#633c01", "#0969da", "#a475f9", "#3192aa", "#8c959f",
+    ]),
+  },
+};
+
+export function shellPanel(body, api, tile, theme = "dark") {
   body.innerHTML =
     '<div class="shell-view"></div><div class="shell-state" role="status" hidden><span></span><button>Restart</button></div>';
   const view = body.querySelector(".shell-view"),
@@ -83,18 +114,46 @@ export function shellPanel(body, api, tile) {
     wantFocus = !term;
     view.querySelector("textarea")?.focus({ preventScroll: true });
   }
-  const send = (data, extra) => {
-    if (data || extra?.binary) void call("write", { data, ...extra }).catch(() => {});
+  // Writes go out one at a time, in order, like T3's own terminal. Parallel
+  // writes can reach the shell out of order and scramble fast typing.
+  const queue = [];
+  let sending = false;
+  const send = (data, kind) => {
+    if (!data) return;
+    const last = queue.at(-1);
+    if (last && last.kind === kind) last.data += data;
+    else queue.push({ data, kind });
+    if (!sending) void flush();
   };
+  async function flush() {
+    sending = true;
+    while (queue.length && !stopped) {
+      const { data, kind } = queue.shift();
+      for (let i = 0; i < data.length; ) {
+        // T3 accepts at most 64 KiB per write. Never split a surrogate pair.
+        let end = Math.min(i + 65536, data.length);
+        const code = data.charCodeAt(end - 1);
+        if (end < data.length && code >= 0xd800 && code <= 0xdbff) end--;
+        try {
+          await call("write", {
+            data: data.slice(i, end),
+            ...(kind ? { [kind]: true } : {}),
+          });
+        } catch {}
+        i = end;
+      }
+    }
+    sending = false;
+  }
   api
     .loadTerminal()
-    .then(({ renderer, theme }) =>
+    .then(({ renderer }) =>
       renderer.create(view, {
-        theme: theme(view),
+        theme: shellThemes[theme],
         font: { size: 12.5 },
         onData: (data) => send(data),
-        onBinary: (data) => send(data, { binary: true }),
-        onReply: (data) => send(data, { reply: true }),
+        onBinary: (data) => send(data, "binary"),
+        onReply: (data) => send(data, "reply"),
         onResize: (cols, rows) => {
           size = { cols, rows };
           void call("resize", size).catch(() => {});
@@ -109,6 +168,7 @@ export function shellPanel(body, api, tile) {
     .then((handle) => {
       if (stopped) return handle.dispose();
       term = handle;
+      handle.setVisible?.(true);
       if (online) attach();
       if (wantFocus) focus();
     })
@@ -124,6 +184,10 @@ export function shellPanel(body, api, tile) {
       } else if (term) attach();
     },
     focus,
+    setTheme(name) {
+      theme = name;
+      term?.setTheme?.(shellThemes[name]);
+    },
     // Leaving Fleet detaches the view. The shell keeps running.
     stop() {
       stopped = true;

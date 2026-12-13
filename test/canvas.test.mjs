@@ -189,6 +189,7 @@ test("automatic project frames wrap, avoid dragged frames and keep their cards i
         id: key("a", i),
         env: "a",
         projectKey: "p" + i,
+        project: "Project " + i,
         title: "A",
         state: "Running",
       },
@@ -268,4 +269,24 @@ test("project mode keeps machine hubs and frames each machine's projects below i
   );
   assert.deepEqual(after.cards.map((n) => [n.id, n.x, n.y]), before);
   assert.equal(after.tiles.length, 1);
+});
+
+test("scratch threads sit loose under their machine, without a frame", () => {
+  const s = newBoard();
+  s.projects = true;
+  const nodes = new Map([
+    [key("a", "1"), { id: key("a", "1"), env: "a", projectKey: key("a", "web"), project: "Web", title: "1", state: "Running" }],
+    [key("a", "2"), { id: key("a", "2"), env: "a", projectKey: key("a", "s"), project: "", title: "2", state: "Running" }],
+  ]);
+  const v = arrange(filterGraph({ hosts: [{ id: "a" }], nodes }, "live", ""), s, nodes);
+  assert.deepEqual(v.frames.map((f) => f.name), ["Web"]);
+  const loose = v.cards.find((n) => n.title === "2"),
+    framed = v.frames[0];
+  assert.equal(loose.frame, null);
+  assert.ok(
+    loose.x + loose.w <= framed.x || loose.x >= framed.x + framed.w ||
+      loose.y + loose.h <= framed.y || loose.y >= framed.y + framed.h,
+    "loose card stays outside the project frame",
+  );
+  assert.equal(v.paths.length, 2, "one wire to the frame, one to the loose card");
 });

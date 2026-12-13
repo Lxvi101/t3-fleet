@@ -39,6 +39,8 @@ const paths = {
   groups:
     '<path d="M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6"/><path d="M8 9h8v6H8z"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
   shelf: '<rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 10h10M9 6h6"/>',
   usage: '<path d="M4 19V9m5 10V5m6 14v-7m5 7V3"/>',
   expand: '<path d="m6 9 6 6 6-6"/>',
@@ -461,8 +463,9 @@ export function install(api) {
           e.target.closest("button")?.dataset.thread,
         );
         if (n?.attention) {
+          const from = e.target.closest("button").getBoundingClientRect();
           $(".attention").hidden = true;
-          openPeek(n);
+          openPeek(n, from);
         }
       };
       monitor.sync(graph.hosts);
@@ -601,8 +604,16 @@ export function install(api) {
             : "Delete note";
     const tools = el.querySelector(".bar-tools");
     tools.innerHTML =
+      (t.type === "shell" ? button("shellTheme", "sun", "Light terminal") : "") +
       (t.type === "note" ? "" : button("tileSize", "maximize", "Expand panel")) +
       button("dismiss", "close", label);
+    const themeButton = tools.querySelector('[data-action="shellTheme"]');
+    if (themeButton)
+      themeButton.onclick = () => {
+        state.shellTheme = state.shellTheme === "light" ? "dark" : "light";
+        save();
+        render();
+      };
     tools.querySelector('[data-action="dismiss"]').onclick = () =>
       removeTile(t);
     const grow = tools.querySelector('[data-action="tileSize"]');
@@ -795,17 +806,21 @@ export function install(api) {
     });
     return el;
   }
+  // Place a new object at the requested point, nudged just enough to stay
+  // fully on screen, the way a context menu stays inside the window.
+  function onScreen(at, w, h) {
+    const left = (24 - x) / z,
+      top = (80 - y) / z,
+      right = (dialog.clientWidth - 24 - x) / z - w,
+      bottom = (dialog.clientHeight - 84 - y) / z - h;
+    return {
+      x: Math.round(Math.max(left, Math.min(at.x, right))),
+      y: Math.round(Math.max(top, Math.min(at.y, bottom))),
+    };
+  }
   const freeAt = (type, at, extra) => {
     const [w, h] = sizes[type];
-    return {
-      id: crypto.randomUUID(),
-      type,
-      x: Math.round(at.x),
-      y: Math.round(at.y),
-      w,
-      h,
-      ...extra,
-    };
+    return { id: crypto.randomUUID(), type, ...onScreen(at, w, h), w, h, ...extra };
   };
   const folderName = (path) =>
     String(path || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
@@ -825,7 +840,7 @@ export function install(api) {
         y: 0,
         last: { x: owner.x + owner.w + 34, y: owner.y },
       });
-    } else Object.assign(t, { x: Math.round(at.x), y: Math.round(at.y) });
+    } else Object.assign(t, onScreen(at, w, h));
     addFree(t)?.shell?.focus();
   }
 
@@ -1143,7 +1158,11 @@ export function install(api) {
       press = (a) => () => control(a)?.click();
     const online = hostsNow.some((h) => h.id === n.env && h.online);
     const items = [
-      { label: "Quick view", icon: "preview", run: () => openPeek(n) },
+      {
+        label: "Quick view",
+        icon: "preview",
+        run: () => openPeek(n, el.getBoundingClientRect()),
+      },
       {
         label: n.native ? "Open parent thread" : "Open in T3 Code",
         icon: "jump",
@@ -1226,10 +1245,48 @@ export function install(api) {
     dialog.close();
     void router.navigate({ to: "/$environmentId/$threadId", params: n.ref });
   }
-  function openPeek(n) {
+  // Motion, after Little Arc: the window grows out of what was clicked with a
+  // slight tilt and settles with a small spring. It shrinks back into its
+  // card on close and expands into the full app on Open.
+  const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const still = { dx: 0, dy: 0, k: 1, tilt: 0 };
+  function origin3d(from) {
+    const g = peek.geo;
+    if (!from || !from.width) return { dx: 0, dy: 16, k: 0.94, tilt: 3 };
+    return {
+      dx: from.left + from.width / 2 - g.cx,
+      dy: from.top + from.height / 2 - g.cy,
+      k: Math.max(0.12, Math.min(0.9, from.width / g.w)),
+      tilt: 11,
+    };
+  }
+  // A transform around the window's centre, composed before the element's
+  // own transform. Both ends share one function list so they interpolate.
+  const around = (px, py, m) =>
+    `translate(${px + m.dx}px, ${py + m.dy}px) perspective(1800px) rotateX(${m.tilt}deg) scale(${m.k}) translate(${-px}px, ${-py}px)`;
+  function motion(m, toward, options) {
+    const g = peek.geo,
+      root = appRoot(),
+      frame = $(".peek-frame");
+    const rp = [g.cx - g.rootLeft, g.cy - g.rootTop],
+      fp = [g.cx - g.fx, g.cy - g.fy];
+    const frames = (pivot, base) => {
+      const a = { transform: around(pivot[0], pivot[1], m) + base, opacity: 0 },
+        b = { transform: around(pivot[0], pivot[1], still) + base, opacity: 1 };
+      return toward === "in"
+        ? [a, { opacity: 1, offset: 0.3 }, b]
+        : [b, { opacity: 1, offset: 0.55 }, a];
+    };
+    return [
+      root.animate(frames(rp, " " + g.base), options),
+      frame.animate(frames(fp, ""), options),
+    ];
+  }
+  function openPeek(n, from) {
     closeMenu();
     closePanel();
-    if (!peek) {
+    const first = !peek;
+    if (first) {
       const root = appRoot();
       peek = {
         back: router.state?.location?.href,
@@ -1239,9 +1296,12 @@ export function install(api) {
       dialog.show();
       dialog.classList.add("peeking");
       $(".peek-scrim").hidden = $(".peek-frame").hidden = false;
+      // Hidden until T3 has drawn the thread, so the old page never flashes.
+      $(".peek-frame").style.opacity = "0";
+      if (root) root.style.opacity = "0";
     }
     peek.id = n.id;
-    peek.title = n.title;
+    peek.from = from;
     const bar = $(".peek-bar");
     bar.querySelector("strong").textContent = n.title;
     bar.querySelector("small").textContent = [n.host, n.project]
@@ -1253,7 +1313,20 @@ export function install(api) {
       params: n.ref,
       replace: true,
     });
-    requestAnimationFrame(layoutPeek);
+    // Two frames: T3 renders the new route, then the window grows in.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (!peek || peek.id !== n.id) return;
+        layoutPeek();
+        appRoot()?.style.removeProperty("opacity");
+        $(".peek-frame").style.opacity = "";
+        if (first && !reduced())
+          motion(origin3d(from), "in", {
+            duration: 460,
+            easing: "cubic-bezier(0.2, 1.1, 0.3, 1)",
+          });
+      }),
+    );
   }
   function layoutPeek() {
     const root = appRoot();
@@ -1275,12 +1348,25 @@ export function install(api) {
       bh = r.height * s,
       bx = (Wv - bw) / 2,
       by = (Hv - bh - head) / 2 + head;
+    const base = `translate(${bx - (cl - box.left) * s - box.left}px, ${by - (r.top - box.top) * s - box.top}px) scale(${s})`;
+    const radius = 14 / s;
+    peek.geo = {
+      base,
+      clip: `inset(${r.top - box.top}px ${box.right - cl - cw}px ${box.bottom - r.bottom}px ${cl - box.left}px round 0px 0px ${radius}px ${radius}px)`,
+      rootLeft: box.left,
+      rootTop: box.top,
+      fx: bx,
+      fy: by - head,
+      w: bw,
+      cx: bx + bw / 2,
+      cy: by - head + (bh + head) / 2,
+    };
     Object.assign(root.style, {
       position: "relative",
       zIndex: "2",
       transformOrigin: "0 0",
-      transform: `translate(${bx - cl * s}px, ${by - r.top * s}px) scale(${s})`,
-      clipPath: `inset(${r.top - box.top}px ${box.right - cl - cw}px ${box.bottom - r.bottom}px ${cl - box.left}px round 0 0 ${14 / s}px ${14 / s}px)`,
+      transform: base,
+      clipPath: peek.geo.clip,
     });
     Object.assign($(".peek-frame").style, {
       left: bx + "px",
@@ -1293,30 +1379,75 @@ export function install(api) {
   function endPeek() {
     if (!peek) return;
     const root = appRoot();
+    for (const a of peek.animations || []) a.cancel();
     if (root) {
+      root.getAnimations?.().forEach((a) => a.cancel());
       if (peek.style == null) root.removeAttribute("style");
       else root.setAttribute("style", peek.style);
     }
     dialog.classList.remove("peeking");
+    $(".peek-frame").getAnimations?.().forEach((a) => a.cancel());
+    $(".peek-scrim").getAnimations?.().forEach((a) => a.cancel());
     $(".peek-scrim").hidden = $(".peek-frame").hidden = true;
     const back = peek.back;
     peek = null;
     return back;
   }
   function closePeek(open = false) {
-    if (!peek) return;
-    if (open) {
-      endPeek();
+    if (!peek || peek.closing) return;
+    peek.closing = true;
+    const finish = () => {
+      if (open) {
+        endPeek();
+        dialog.close();
+        return;
+      }
+      const back = endPeek();
+      try {
+        if (back) void router.navigate({ href: back, replace: true });
+      } catch {}
       dialog.close();
-      return;
+      dialog.showModal();
+      queue();
+    };
+    if (reduced() || !peek.geo) return finish();
+    const fade = $(".peek-scrim").animate([{ opacity: 1 }, { opacity: 0 }], {
+      duration: open ? 300 : 240,
+      fill: "forwards",
+    });
+    if (open) {
+      // Expand into the full app: the window becomes the whole screen.
+      const root = appRoot();
+      peek.animations = [
+        fade,
+        root.animate(
+          [
+            { transform: peek.geo.base, clipPath: peek.geo.clip },
+            {
+              transform: "translate(0px, 0px) scale(1)",
+              clipPath: "inset(0px 0px 0px 0px round 0px 0px 0px 0px)",
+            },
+          ],
+          { duration: 320, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "forwards" },
+        ),
+        $(".peek-frame").animate([{ opacity: 1 }, { opacity: 0 }], {
+          duration: 160,
+          fill: "forwards",
+        }),
+      ];
+    } else {
+      // Back into its card, or a small fall-away if the card is gone.
+      const card = elements.get(peek.id)?.getBoundingClientRect();
+      peek.animations = [
+        fade,
+        ...motion(origin3d(card || peek.from), "out", {
+          duration: 240,
+          easing: "cubic-bezier(0.5, 0, 0.75, 0)",
+          fill: "forwards",
+        }),
+      ];
     }
-    const back = endPeek();
-    try {
-      if (back) void router.navigate({ href: back, replace: true });
-    } catch {}
-    dialog.close();
-    dialog.showModal();
-    queue();
+    peek.animations[1].onfinish = finish;
   }
   window.addEventListener("resize", () => peek && layoutPeek());
   // Escape outside a text field closes the quick view, after T3 had its turn.
@@ -1345,6 +1476,7 @@ export function install(api) {
       .filter(
         (n) =>
           !n.native &&
+          n.open !== false &&
           !onCanvas.has(n.id) &&
           !graph.nodes.has(n.parent) &&
           (!machine.value || n.env === machine.value) &&
@@ -1373,7 +1505,7 @@ export function install(api) {
             .slice(0, 80)
             .map(
               (n) =>
-                `<button class="chip" role="listitem" data-thread="${esc(n.id)}" data-state="${esc(online.has(n.env) ? n.state : "Offline")}" title="${esc(n.title + "\n" + [n.host, n.project].filter(Boolean).join(" · ") + "\nClick for quick view · Drag onto the canvas")}"><i></i><span>${esc(n.title)}</span><small>${esc(n.host)}</small></button>`,
+                `<button class="chip" role="listitem" data-thread="${esc(n.id)}" data-state="${esc(online.has(n.env) ? n.state : "Offline")}" aria-label="${esc([n.title, n.host, n.project].filter(Boolean).join(", "))}"><i></i><span>${esc(n.title)}</span><small>${esc(n.host)}</small></button>`,
             )
             .join(""),
     );
@@ -1403,7 +1535,105 @@ export function install(api) {
   {
     const list = $(".shelf-list");
     let press = null;
+    // Resting on a chip shows a preview of the thread: status, where it
+    // runs and its latest messages, read live while the preview is open.
+    let hovered = null,
+      hoverTimer = 0,
+      leaveTimer = 0,
+      preview = null;
+    function hidePreview() {
+      clearTimeout(hoverTimer);
+      clearTimeout(leaveTimer);
+      preview?.off?.();
+      preview?.el.remove();
+      preview = null;
+    }
+    function paintPreview() {
+      if (!preview) return;
+      const { n, el, atom } = preview;
+      const items = (atom && store.get(atom)?.projection?.visibleTurnItems) || [];
+      const messages = items
+        .map(({ item }) => item)
+        .filter(
+          (i) =>
+            (i.type === "user_message" || i.type === "assistant_message") &&
+            (i.text || "").trim(),
+        )
+        .slice(-4);
+      const box = el.querySelector(".pv-msgs"),
+        stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 8;
+      update(
+        box,
+        messages.length
+          ? messages
+              .map(
+                (i) =>
+                  `<p class="${i.type === "user_message" ? "you" : "agent"}"><b>${i.type === "user_message" ? "You" : "Agent"}</b>${esc(i.text.trim().slice(0, 600))}</p>`,
+              )
+              .join("")
+          : n.info
+            ? `<p class="agent"><b>Latest</b>${esc(n.info)}</p>`
+            : `<p class="empty">No messages yet</p>`,
+      );
+      // Newest message in view, unless the reader scrolled up.
+      if (stick || !preview.painted) box.scrollTop = box.scrollHeight;
+      preview.painted = true;
+    }
+    function showPreview(chip) {
+      const n = shelfRows.get(chip.dataset.thread);
+      if (!n || press) return;
+      hidePreview();
+      const el = document.createElement("div");
+      el.className = "chip-preview";
+      el.setAttribute("role", "tooltip");
+      el.innerHTML = `<div class="pv-head"><i></i><span>${esc(chip.dataset.state)}</span><time>${esc(ago(n.updated))} ago</time></div><strong>${esc(n.title)}</strong><small>${esc([n.project, n.host, model(n.model)].filter(Boolean).join(" · "))}</small><div class="pv-msgs"></div><div class="pv-foot">Click to open the quick view</div>`;
+      el.dataset.state = chip.dataset.state;
+      dialog.append(el);
+      const atom = chip.dataset.state === "Offline" ? null : detail.threadAtom(n.ref);
+      preview = { n, el, atom };
+      // A real hover card: move onto it to read and scroll, click it to
+      // open the quick view. It closes once the pointer leaves both.
+      el.onpointerenter = () => clearTimeout(leaveTimer);
+      el.onpointerleave = () => {
+        clearTimeout(leaveTimer);
+        leaveTimer = setTimeout(hidePreview, 220);
+      };
+      el.onclick = () => {
+        const from = chip.getBoundingClientRect();
+        hidePreview();
+        openPeek(n, from);
+      };
+      if (atom) preview.off = store.subscribe(atom, paintPreview);
+      paintPreview();
+      // Anchored by its bottom edge above the chip: when the messages load
+      // and it grows, it grows upward and stays inside the window.
+      const r = chip.getBoundingClientRect();
+      el.style.left =
+        Math.max(12, Math.min(r.left + r.width / 2 - el.offsetWidth / 2, dialog.clientWidth - el.offsetWidth - 12)) + "px";
+      el.style.bottom = dialog.clientHeight - r.top + 10 + "px";
+      el.style.maxHeight = Math.max(160, r.top - 22) + "px";
+    }
+    list.addEventListener("pointerover", (e) => {
+      const chip = e.target.closest(".chip");
+      clearTimeout(leaveTimer);
+      if (!chip || chip === hovered) return;
+      hovered = chip;
+      clearTimeout(hoverTimer);
+      // Moving along the shelf with a preview open switches at once.
+      hoverTimer = setTimeout(() => showPreview(chip), preview ? 90 : 550);
+    });
+    list.addEventListener("pointerleave", () => {
+      hovered = null;
+      clearTimeout(hoverTimer);
+      // Grace period to cross the gap onto the preview.
+      clearTimeout(leaveTimer);
+      if (preview) leaveTimer = setTimeout(hidePreview, 220);
+    });
+    dialog.addEventListener("close", () => {
+      if (!dialog.open) hidePreview();
+    });
     list.addEventListener("pointerdown", (e) => {
+      hidePreview();
       const chip = e.target.closest(".chip");
       if (!chip || e.button !== 0) return;
       press = { chip, id: e.pointerId, x: e.clientX, y: e.clientY, ghost: null };
@@ -1431,7 +1661,7 @@ export function install(api) {
       press = null;
       const n = shelfRows.get(chip.dataset.thread);
       if (!ghost) {
-        if (!cancelled && n) openPeek(n);
+        if (!cancelled && n) openPeek(n, chip.getBoundingClientRect());
         return;
       }
       ghost.remove();
@@ -1568,7 +1798,8 @@ export function install(api) {
               save();
               render();
             } else openPanel(a === "attach" ? "note" : a, card);
-          } else if (!e.target.closest(".resize,.badge")) openPeek(card);
+          } else if (!e.target.closest(".resize,.badge"))
+            openPeek(card, el.getBoundingClientRect());
         };
         el.querySelector("strong").onkeydown = (e) => {
           if (e.key === "Enter") e.target.click();
@@ -1663,13 +1894,25 @@ export function install(api) {
         elements.set(t.id, el);
         tileTools(el, t);
         const body = el.querySelector(".body");
-        if (t.type === "shell") el.shell = shellPanel(body, api, t);
+        if (t.type === "shell")
+          el.shell = shellPanel(body, api, t, state.shellTheme || "dark");
         else if (t.owner) mountPanel(el, t.type, t.owner);
         else if (t.type === "preview") previewPanel(body, t, save);
         else notePanel(body, t, save, notify, button);
       }
       const el = draw(t.id, "tile", b);
       if (t.type === "shell") {
+        // One switch for every terminal, light or dark.
+        const theme = state.shellTheme || "dark";
+        if (el.themeName !== theme) {
+          el.themeName = theme;
+          el.classList.toggle("light", theme === "light");
+          el.shell.setTheme(theme);
+          const b = el.querySelector('[data-action="shellTheme"]');
+          b.innerHTML = svg(theme === "light" ? "moon" : "sun");
+          b.title = theme === "light" ? "Dark terminal" : "Light terminal";
+          b.setAttribute("aria-label", b.title);
+        }
         el.shell.sync(online.has(t.env));
         update(el.querySelector(".bar small"), esc(t.label));
       } else if (t.owner) refresh(el, t.type, t.owner);
@@ -1923,7 +2166,7 @@ export function install(api) {
     "wheel",
     (e) => {
       // Menus scroll natively. Scrolling anywhere else closes them.
-      if (e.target.closest(".ctx")) return;
+      if (e.target.closest(".ctx,.chip-preview")) return;
       closeMenu();
       if (e.target.closest(".pop,.pop-scrim")) return;
       if (e.target.closest(".body,.usage") && !e.ctrlKey && !e.metaKey) return;
@@ -1958,7 +2201,7 @@ export function install(api) {
     moved = false;
     if (
       e.button !== 0 ||
-      e.target.closest("header,footer,.empty,aside,button,.body,.pop")
+      e.target.closest("header,footer,.empty,aside,button,.body,.pop,.chip-preview")
     )
       return;
     if (e.target.matches(".pop-scrim")) {
@@ -2049,13 +2292,14 @@ export function install(api) {
         const t = state.tiles[b.id],
           owner = surface.cards.find((n) => n.id === t.owner);
         if (!owner) delete t.owner;
-        else if (state.projects) state.frames[owner.frame] = origin(owner);
+        else if (state.projects && owner.frame)
+          state.frames[owner.frame] = origin(owner);
         Object.assign(t, geometry(b, owner));
         t.last = { x: b.x, y: b.y };
       } else {
         state.pins[b.id] = true;
         locations()[b.id] = geometry(b, origin(b));
-        if (state.projects) state.frames[b.frame] = origin(b);
+        if (state.projects && b.frame) state.frames[b.frame] = origin(b);
       }
       save();
     }

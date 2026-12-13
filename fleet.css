@@ -39,7 +39,9 @@
   margin: 0;
   padding: 0;
   border: none;
-  overflow: hidden;
+  /* clip, not hidden: focusing an input near the edge (like a terminal's)
+     must never scroll the whole canvas sideways. */
+  overflow: clip;
   isolation: isolate;
   user-select: none;
   cursor: grab;
@@ -1603,7 +1605,7 @@
   padding: 5px;
   border: 1px solid #ffffff1f;
   border-radius: 12px;
-  background: #1e201ffa;
+  background: #1e201f;
   box-shadow:
     0 0 0 1px #0007,
     0 16px 40px #000b;
@@ -1884,10 +1886,10 @@
   position: absolute;
   inset: 0;
   z-index: 25;
-  background: #070807a8;
-  backdrop-filter: blur(4px) saturate(0.8);
+  /* Like Arc: the canvas stays readable behind the window. */
+  background: #05060573;
   cursor: zoom-out;
-  animation: fleet-fade 0.18s ease-out;
+  animation: fleet-fade 0.22s ease-out;
 }
 #t3-fleet .peek-frame {
   position: absolute;
@@ -1901,7 +1903,7 @@
     0 0 0 1px #000a,
     0 30px 90px #000c;
   cursor: default;
-  animation: fleet-pop-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
+  transform-origin: 0 0;
 }
 #t3-fleet .peek-bar {
   display: flex;
@@ -1945,4 +1947,160 @@
 #t3-fleet .peek-frame,
 #t3-fleet .peek-bar button {
   -webkit-app-region: no-drag;
+}
+
+/* Terminal: the screen runs edge to edge into the tile's rounded corners,
+   in Fleet's dark palette or, with the switch, a light one. */
+#t3-fleet .tile.shell {
+  --tone: #9fe3c0;
+  background: #0f1110;
+  border-color: #9fe3c033;
+  border-radius: 14px;
+}
+#t3-fleet .tile.shell .bar {
+  background: #141614;
+  border-bottom-color: #ffffff0d;
+}
+#t3-fleet .shell .body,
+#t3-fleet .shell-view {
+  background: #0f1110;
+}
+#t3-fleet .shell-view {
+  padding: 8px 6px 6px 12px;
+}
+#t3-fleet .tile.shell.light {
+  --tone: #2f6f4e;
+  background: #fbfbf9;
+  border-color: #00000024;
+  box-shadow: 0 12px 30px #0006;
+}
+#t3-fleet .tile.shell.light .bar {
+  background: #f1f2ef;
+  border-bottom-color: #0000000f;
+}
+#t3-fleet .tile.shell.light .bar small {
+  color: #5d625c;
+}
+#t3-fleet .tile.shell.light .bar button {
+  color: #4a4f49;
+}
+#t3-fleet .tile.shell.light .bar button:hover {
+  background: #0000000d;
+  color: #111;
+}
+#t3-fleet .tile.shell.light :is(.body, .shell-view) {
+  background: #fbfbf9;
+}
+#t3-fleet .tile.shell.light .resize:before {
+  border-color: #0003;
+}
+
+/* Hover preview of a shelf thread */
+#t3-fleet .chip-preview {
+  position: absolute;
+  z-index: 24;
+  width: 340px;
+  padding: 12px 14px 10px;
+  border: 1px solid #ffffff1c;
+  border-radius: 14px;
+  background: #1b1d1c;
+  box-shadow:
+    0 0 0 1px #0008,
+    0 18px 50px #000c;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  cursor: pointer;
+  animation: fleet-pop-in 0.14s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+#t3-fleet .pv-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #a9aca6;
+  font-size: 11.5px;
+}
+#t3-fleet .pv-head i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #6f726e;
+}
+#t3-fleet .chip-preview:is([data-state="Running"], [data-state="Waiting"]) .pv-head i {
+  background: var(--hot);
+}
+#t3-fleet .chip-preview:is([data-state="Input"], [data-state="Approval"], [data-state="Limited"]) .pv-head i {
+  background: #f5cf6b;
+}
+#t3-fleet .pv-head time {
+  margin-left: auto;
+}
+#t3-fleet .chip-preview > strong {
+  display: block;
+  margin: 7px 0 2px;
+  font-size: 14px;
+  font-weight: 560;
+  line-height: 1.3;
+}
+#t3-fleet .chip-preview > small {
+  display: block;
+  color: #8f928d;
+  font-size: 11.5px;
+}
+/* Newest message at the bottom and in view. Scroll up for older ones. */
+#t3-fleet .pv-msgs {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  gap: 7px;
+  max-height: 260px;
+  margin: 10px -2px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  mask-image: linear-gradient(transparent, black 26px);
+}
+#t3-fleet .pv-msgs p {
+  flex: none;
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: #ffffff08;
+  color: #d4d6d1;
+  font-size: 12px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+#t3-fleet .pv-msgs p.you {
+  background: #ff835914;
+}
+#t3-fleet .pv-msgs b {
+  display: block;
+  margin-bottom: 2px;
+  color: #8f928d;
+  font-size: 10.5px;
+  font-weight: 560;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+#t3-fleet .pv-msgs p.empty {
+  color: #8f928d;
+  background: none;
+}
+#t3-fleet .pv-foot {
+  margin-top: 9px;
+  color: #7c7f7a;
+  font-size: 10.5px;
+}
+#t3-fleet .shell .body,
+#t3-fleet .shell-view {
+  overflow: clip;
+}
+#t3-fleet .chip-preview:hover {
+  border-color: #ffffff2e;
 }

@@ -113,6 +113,12 @@ export function readGraph(api, projections = new Map()) {
       updated: time(t.updatedAt),
       started: time(t.latestRun?.startedAt),
       subCount: t.runningSubagentCount || 0,
+      // T3's own rule for an open thread: not settled (by hand, after
+      // inactivity or after a merge) and not snoozed.
+      open:
+        t.settledAt == null &&
+        t.settledOverride !== "settled" &&
+        !(Date.parse(t.snoozedUntil) > Date.now()),
       run: t.latestRun?.runId,
       info:
         activity ||
@@ -419,7 +425,12 @@ export function layoutProjects(graph, collapsed = {}) {
       blocks.get(n.projectKey).push(n);
     }
     const list = [...blocks].map(([id, roots]) => {
-      const folded = !!collapsed[id],
+      // Threads without a real project (scratch) sit loose under the
+      // machine, as in the normal view. Only real projects get a frame.
+      const loose = !roots[0].project,
+        pad = loose ? 0 : FRAME_PAD,
+        head = loose ? 0 : FRAME_HEAD;
+      const folded = !loose && !!collapsed[id],
         color = hash(id),
         members = [];
       const cols = folded
@@ -434,8 +445,8 @@ export function layoutProjects(graph, collapsed = {}) {
           y: top,
           w: W - depth * 22,
           h: H,
-          color,
-          frame: id,
+          color: loose ? g.color : color,
+          frame: loose ? null : id,
         });
         members.push(n);
         let bottom = top + H;
@@ -457,15 +468,20 @@ export function layoutProjects(graph, collapsed = {}) {
       return {
         id,
         env: g.id,
-        name: roots[0].project || "Scratch",
+        loose,
+        name: roots[0].project,
         host: g.name,
         color,
         folded,
         active: roots.some(active),
         count: roots.reduce((s, n) => s + count(n), 0),
         members,
-        w: Math.max(348, cols * (W + 24) - 24 + 2 * FRAME_PAD),
-        h: folded ? 54 : inner + FRAME_HEAD + FRAME_PAD,
+        w: loose
+          ? cols * (W + 24) - 24
+          : Math.max(348, cols * (W + 24) - 24 + 2 * pad),
+        h: folded ? 54 : inner + head + pad,
+        pad,
+        head,
       };
     });
     const wrap = Math.max(1100, ...list.map((b) => b.w));
@@ -482,8 +498,8 @@ export function layoutProjects(graph, collapsed = {}) {
       b.x = x + rx;
       b.y = ry;
       for (const n of b.members) {
-        n.x += b.x + FRAME_PAD;
-        n.y += b.y + FRAME_HEAD;
+        n.x += b.x + b.pad;
+        n.y += b.y + b.head;
       }
       rx += b.w + 32;
       rowH = Math.max(rowH, b.h);

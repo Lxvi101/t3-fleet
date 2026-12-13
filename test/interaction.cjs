@@ -10,7 +10,9 @@ const hosts=['A','B'].map((id,i)=>({environmentId:id,environmentLabel:i?'Build s
 const names=['Improve the card layout','Compare spacing across screens','Audit the sync service','Index local workspaces','Profile the new dashboard','Update customer pages'];
 const rows=names.map((title,i)=>({id:String(i),title,source:{latestVisibleMessage:{text:"Checking the latest changes in the build."}},environmentId:i<3?'A':'B',projectId:0,modelSelection:{model:'gpt-6.3-astra'},updatedAt:new Date().toISOString(),latestRun:{status:'running'},lineage:{parentThreadId:i===1?'0':null}}));
 rows.push({id:'6',title:'Write release notes',source:{latestVisibleMessage:{text:"Done."}},environmentId:'A',projectId:0,modelSelection:{model:'gpt-6.3-astra'},updatedAt:new Date().toISOString(),latestRun:{status:'completed'},lineage:{}});
-window.notify=new Set();window.navs=[];
+rows.push({id:'7',title:'Settled thread',source:{},environmentId:'A',projectId:0,modelSelection:{model:'m'},updatedAt:new Date().toISOString(),latestRun:{status:'completed'},lineage:{},settledOverride:'settled',settledAt:new Date().toISOString()});
+rows.push({id:'8',title:'Snoozed thread',source:{},environmentId:'A',projectId:0,modelSelection:{model:'m'},updatedAt:new Date().toISOString(),latestRun:{status:'completed'},lineage:{},snoozedUntil:new Date(Date.now()+864e5).toISOString()});
+window.notify=new Set();window.navs=[];window.arrived=[];
 hosts.push({environmentId:'C',environmentLabel:'Idle server',connectionState:'connected'});
 const load=window.load={_tag:'Success',timestamp:Date.now(),value:{cpuCount:10,cpuUtilization:0.36,totalMemoryBytes:16*2**30,availableMemoryBytes:7*2**30}};
 rows[2].hasPendingUserInput=true;
@@ -27,12 +29,12 @@ window.calls=[];window.attached=[];
 const shellAtom={_tag:"Success",value:{status:"running",output:{chunks:[{startOffset:0,data:"fleet$ "}],nextOffset:7}}};
 install({
   terminal:{attach:({environmentId,input})=>{attached.push({environmentId,...input});return shellAtom},write:"write",resize:"resize",close:"close",open:"open",observe:()=>({})},
-  run:(store,op,args)=>{calls.push([op,args]);return Promise.resolve({_tag:"Success",value:{}})},
+  run:(store,op,args)=>{calls.push([op,args]);return new Promise(r=>setTimeout(()=>{if(op==="write")arrived.push(args.input.data);r({_tag:"Success",value:{}})},op==="write"?Math.random()*25:0))},
   loadTerminal:async()=>({theme:()=>({}),renderer:{create:async(el,o)=>{
     const out=document.createElement("pre"),input=document.createElement("textarea");
     input.setAttribute("aria-label","Terminal input");el.append(out,input);
     input.oninput=()=>{o.onData(input.value);input.value=""};o.onResize(100,28);
-    return {write:d=>out.textContent+=d,resetAndWrite:d=>out.textContent=d,dispose:()=>el.replaceChildren()};
+    return {write:d=>out.textContent+=d,resetAndWrite:d=>out.textContent=d,dispose:()=>el.replaceChildren(),setTheme:t=>window.termTheme=t};
   }}}),
   previews:()=>tabs,runtimeId:(ref,epoch,id)=>id,
   devices:{state:()=>({_tag:"Success",value:devices})},deviceAccess:async()=>({}),
@@ -40,7 +42,7 @@ install({
   loadBrowser:async()=>({access:async()=>({}),painter:(canvas,ready)=>({paint:ready,stop:()=>{}}),
     connect:(input,handlers)=>{window.feed=input;window.feeds++;handlers.onFrame();return {stop:()=>window.feeds--}}}),
   aggregateUsage,
-store:{get:a=>a,subscribe:(a,fn)=>{const listener=()=>fn();notify.add(listener);return ()=>notify.delete(listener)}},projects:{projectsAtom:[{environmentId:'A',id:0,title:'T3 Code',workspaceRoot:'/example'},...Array.from({length:10},(_,i)=>({environmentId:'B',id:'r'+i,title:'Repo '+(i+1),workspaceRoot:'/srv/repo-'+(i+1)}))]},machines:{environmentsAtom:hosts},threads:{visibleThreadShellsAtom:rows},config:{usageSummary:q=>{reports.push(q);return q.environmentId==="C"?{_tag:"Failure"}:{_tag:"Success",value:{sources:[{status:"ok"}]}}},liveHostResources:()=>load,configValueAtom:()=>({settings:{enableDeviceSupport:true},providers:[{instanceId:'Codex',usageLimits:{windows:[{label:'Weekly',usedPercent:35}]}}]})},git:{status:()=>({_tag:'Success',value:{refName:'main',pr:{number:125,state:'open',title:'Feature'},workingTree:{files:[{path:'src/board.ts',insertions:9,deletions:1}],insertions:9,deletions:1}}})},detail:{threadAtom:({threadId})=>({projection:{providerThreads:[{id:threadId,contextUsage:{usedTokens:24000,maxTokens:128000}}],visibleTurnItems:[{item:{type:'command_execution',input:'echo '+threadId,output:'output for '+threadId}}]}})},status:t=>t.hasPendingUserInput?'input':t.id==='3'?'limited':t.id==='6'?'idle':'working',router:{state:{location:{href:'/start'}},navigate:r=>{navs.push(r);if(r.params)window.destination=r.params}}});
+store:{get:a=>a,subscribe:(a,fn)=>{const listener=()=>fn();notify.add(listener);return ()=>notify.delete(listener)}},projects:{projectsAtom:[{environmentId:'A',id:0,title:'T3 Code',workspaceRoot:'/example'},...Array.from({length:10},(_,i)=>({environmentId:'B',id:'r'+i,title:'Repo '+(i+1),workspaceRoot:'/srv/repo-'+(i+1)}))]},machines:{environmentsAtom:hosts},threads:{visibleThreadShellsAtom:rows},config:{usageSummary:q=>{reports.push(q);return q.environmentId==="C"?{_tag:"Failure"}:{_tag:"Success",value:{sources:[{status:"ok"}]}}},liveHostResources:()=>load,configValueAtom:()=>({settings:{enableDeviceSupport:true},providers:[{instanceId:'Codex',usageLimits:{windows:[{label:'Weekly',usedPercent:35}]}}]})},git:{status:()=>({_tag:'Success',value:{refName:'main',pr:{number:125,state:'open',title:'Feature'},workingTree:{files:[{path:'src/board.ts',insertions:9,deletions:1}],insertions:9,deletions:1}}})},detail:{threadAtom:({threadId})=>threadId==='6'?{projection:{providerThreads:[],visibleTurnItems:[{item:{type:'user_message',text:'Add step images to the recipe details page and keep the layout tidy on small screens.'}},...Array.from({length:3},(_,i)=>({item:{type:'assistant_message',text:'Update '+(i+1)+': '+'The isolated check caught a few changes that landed in the wrong place while I was separating the files. '.repeat(3)}}))]}}:({projection:{providerThreads:[{id:threadId,contextUsage:{usedTokens:24000,maxTokens:128000}}],visibleTurnItems:[{item:{type:'command_execution',input:'echo '+threadId,output:'output for '+threadId}}]}})},status:t=>t.hasPendingUserInput?'input':t.id==='3'?'limited':['6','7','8'].includes(t.id)?'idle':'working',router:{state:{location:{href:'/start'}},navigate:r=>{navs.push(r);if(r.params)window.destination=r.params}}});
 window.rows=rows;
 </script></body></html>`;
 (async () => {
@@ -287,15 +289,32 @@ window.rows=rows;
     await term.getByText("fleet$").waitFor();
     assert.equal(await page.locator(".ctx:not([hidden])").count(), 0);
     assert.deepEqual(await layout(), still);
+    // Opens where clicked, nudged left just enough to stay fully on screen.
     const shellBox = await term.boundingBox();
-    assert.ok(Math.abs(shellBox.x - 1100) < 2 && Math.abs(shellBox.y - 500) < 2);
+    assert.ok(Math.abs(shellBox.y - 500) < 2, "same height as the click");
+    assert.ok(shellBox.x < 1100 && Math.abs(shellBox.x + shellBox.width - (1250 - 24)) < 2, "right edge inside the window");
     const attach = await page.evaluate(() => attached.at(-1));
     assert.equal(attach.environmentId, "A");
     assert.equal(attach.cwd, "/example");
     await term.getByLabel("Terminal input").fill("ls");
+    // Focusing a terminal near the edge never scrolls the canvas.
+    assert.deepEqual(await page.evaluate(() => [document.querySelector("#t3-fleet").scrollLeft, document.querySelector("#t3-fleet").scrollTop]), [0, 0]);
     await page.waitForFunction(() =>
       calls.some(([op, a]) => op === "write" && a.input.data === "ls"),
     );
+    // Keystrokes reach the shell in order even when the server answers out of order.
+    await page.waitForFunction(() => arrived.includes("ls")); // earlier write settles first
+    await page.evaluate(() => (arrived.length = 0));
+    await term.getByLabel("Terminal input").pressSequentially("echo hello world", { delay: 0 });
+    await page.waitForFunction(() => arrived.join("") === "echo hello world", null, { timeout: 4000 });
+    // One switch turns every terminal light or dark.
+    await term.getByLabel("Light terminal").click();
+    await page.waitForFunction(() => document.querySelector(".tile.shell").classList.contains("light"));
+    assert.equal(await page.evaluate(() => termTheme.background.r), 0xfb);
+    await snap("terminal-light");
+    await term.getByLabel("Dark terminal").click();
+    await page.waitForFunction(() => !document.querySelector(".tile.shell").classList.contains("light"));
+    assert.equal(await page.evaluate(() => termTheme.background.r), 0x0f);
     await term.getByLabel("Terminal input").press("Escape");
     assert.equal(await page.locator("dialog[open]").count(), 1);
     assert.equal(await term.count(), 1);
@@ -363,7 +382,8 @@ window.rows=rows;
     await page.getByTitle("Group by project").click();
     // Projects only adds frames. The machine graph stays.
     assert.equal(await page.locator(".hub").count(), 2);
-    assert.equal(await page.locator(".frame").count(), 2);
+    // Only real projects get a frame. "No project" threads sit loose.
+    assert.deepEqual(await page.locator(".frame .bar strong").allTextContents(), ["T3 Code"]);
     await snap("project");
     await page.getByLabel("Collapse project").first().click();
     assert.equal(await page.locator(".node").count(), 3);
@@ -439,6 +459,32 @@ window.rows=rows;
     // The shelf lists open threads that aren't on the canvas.
     const chip = page.locator(".shelf .chip", { hasText: "Write release notes" });
     await chip.waitFor();
+    // Only T3's open threads: settled and snoozed ones stay off the shelf.
+    assert.deepEqual(await page.locator(".shelf .chip span").allTextContents(), ["Write release notes"]);
+    // Resting on a chip previews the thread.
+    await chip.hover();
+    const preview = page.locator(".chip-preview");
+    await preview.getByText(/Update 3:/).waitFor();
+    assert.match(await preview.textContent(), /Write release notes/);
+    // It grows upward: fully inside the window and clear of the shelf.
+    const pv = await preview.boundingBox(),
+      cv = await chip.boundingBox();
+    assert.ok(pv.y >= 0 && pv.y + pv.height <= cv.y - 4, "preview sits above the shelf, inside the window");
+    assert.equal(await chip.getAttribute("title"), null);
+    await snap("chip-preview");
+    // Moving onto the preview keeps it open, and it scrolls on its own.
+    await page.mouse.move(cv.x + cv.width / 2, cv.y - 6, { steps: 4 });
+    await page.mouse.move(pv.x + pv.width / 2, pv.y + pv.height / 2, { steps: 6 });
+    await page.waitForTimeout(400);
+    assert.equal(await preview.count(), 1);
+    const msgs = preview.locator(".pv-msgs");
+    assert.ok(await msgs.evaluate((m) => m.scrollTop > 0), "newest message in view");
+    await page.mouse.wheel(0, -300);
+    await msgs.evaluate((m) => new Promise((done) => { const t = Date.now(); (function check() { if (m.scrollTop === 0 || Date.now() - t > 2000) done(); else requestAnimationFrame(check); })(); }));
+    assert.ok(await msgs.evaluate((m) => m.scrollTop === 0), "scrolls back to older messages");
+    // Leaving both closes it.
+    await page.mouse.move(640, 300);
+    await preview.waitFor({ state: "detached" });
     await page.locator(".shelf-toggle").click();
     assert.equal(await chip.count(), 0);
     assert.equal(await page.locator(".shelf-toggle span").textContent(), "1 open");
@@ -457,12 +503,15 @@ window.rows=rows;
       threadId: "6",
     });
     await page.waitForFunction(() => /scale/.test(document.getElementById("root").style.transform));
+    // It grows in, rather than popping up at full size.
+    assert.ok(await page.evaluate(() => document.getElementById("root").getAnimations().length > 0));
+    await page.waitForFunction(() => document.getElementById("root").getAnimations().length === 0);
     assert.equal(await page.evaluate(() => document.querySelector("#t3-fleet").matches(":modal")), false);
     await page.getByLabel("Composer").fill("Quick reply"); // usable through the window
     assert.equal(await page.getByLabel("Composer").inputValue(), "Quick reply");
     await snap("quick-view");
     await page.mouse.click(20, 500); // click outside
-    assert.equal(await frame.isVisible(), false);
+    await frame.waitFor({ state: "hidden" }); // after shrinking back into its chip
     assert.equal(await rootStyle(), originalStyle);
     assert.equal(await page.evaluate(() => navs.at(-1).href), "/start");
     assert.equal(await page.evaluate(() => document.querySelector("#t3-fleet").matches(":modal")), true);
@@ -489,7 +538,7 @@ window.rows=rows;
     await frame.waitFor();
     // Open makes it the main view and leaves Fleet.
     await frame.getByTitle("Open in T3 Code").click();
-    assert.equal(await page.locator("dialog[open]").count(), 0);
+    await page.waitForFunction(() => !document.querySelector("dialog[open]")); // after expanding
     assert.equal(await rootStyle(), originalStyle);
     await page.waitForFunction(() => window.notify.size === 0);
     console.log(

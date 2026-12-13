@@ -239,8 +239,9 @@ function arrangeProjects(graph, state, allNodes, query) {
     (a, b) => Number(!!state.frames[b.id]) - Number(!!state.frames[a.id]),
   );
   for (const f of order) {
-    const manual = state.frames[f.id];
-    const origin = manual ? { ...manual } : { x: f.x, y: f.y };
+    // Loose (scratch) cards keep absolute positions, like the normal view.
+    const manual = !f.loose && state.frames[f.id];
+    const origin = f.loose ? { x: 0, y: 0 } : manual ? { ...manual } : { x: f.x, y: f.y };
     for (const n of f.members) {
       const saved = state.grouped[n.id];
       if (saved) {
@@ -251,12 +252,27 @@ function arrangeProjects(graph, state, allNodes, query) {
           h: saved.h,
         });
         n.fixed = true;
-      } else {
+      } else if (!f.loose) {
         n.x += origin.x - f.x;
         n.y += origin.y - f.y;
       }
     }
-    const rect = { x: origin.x, y: origin.y, w: f.w, h: f.h };
+    const rect = { x: f.x, y: f.y, w: f.w, h: f.h };
+    if (f.loose) {
+      // No frame: just keep the automatic cards clear of earlier blocks.
+      const auto = f.members.filter((n) => !n.fixed);
+      if (auto.length) {
+        const area = bounds(auto),
+          box = { x: area.left, y: area.top, w: area.width, h: area.height },
+          before = box.y;
+        clearBelow(box, taken);
+        for (const n of auto) n.y += box.y - before;
+      }
+      taken.push(...f.members);
+      cards.push(...f.members);
+      continue;
+    }
+    Object.assign(rect, { x: origin.x, y: origin.y });
     if (f.members.length) {
       const a = bounds(f.members);
       const right = Math.max(rect.x + rect.w, a.left + a.width + FRAME_PAD),
@@ -285,10 +301,13 @@ function arrangeProjects(graph, state, allNodes, query) {
     if (hub) paths.push({ ...edge(hub, f, f.active), color: hub.color });
   }
   for (const n of cards) {
-    const parent = index.get(n.parent);
+    // A loose root connects straight to its machine.
+    const parent = index.get(n.parent) || (!n.frame && hosts.get(n.env));
     if (parent && parent !== n) {
       n.topPort = parent.y + parent.h <= n.y;
-      paths.push(edge(parent, n, live(n.state), parent.env !== n.env));
+      paths.push(
+        edge(parent, n, live(n.state), !!parent.env && parent.env !== n.env),
+      );
     }
   }
   const tiles = [
