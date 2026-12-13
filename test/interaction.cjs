@@ -22,7 +22,17 @@ const aggregateUsage=rows=>{
   const model={provider:"Codex",model:"gpt-6.3-astra",costUsd:7.25*n,totalTokens:1200000*n,records:n,unpricedRecords:0};
   return {...model,providers:[model],models:[model],uncachedInputTokens:250000*n,cachedInputTokens:800000*n,cacheCreationTokens:0,outputTokens:150000*n,reasoningTokens:16000*n,sessions:8*n,costQuality:{unpricedShare:0},contractMismatches:[],duplicateSources:rows.slice(1)};
 };
+window.calls=[];window.attached=[];
+const shellAtom={_tag:"Success",value:{status:"running",output:{chunks:[{startOffset:0,data:"fleet$ "}],nextOffset:7}}};
 install({
+  terminal:{attach:({environmentId,input})=>{attached.push({environmentId,...input});return shellAtom},write:"write",resize:"resize",close:"close",open:"open",observe:()=>({})},
+  run:(store,op,args)=>{calls.push([op,args]);return Promise.resolve({_tag:"Success",value:{}})},
+  loadTerminal:async()=>({theme:()=>({}),renderer:{create:async(el,o)=>{
+    const out=document.createElement("pre"),input=document.createElement("textarea");
+    input.setAttribute("aria-label","Terminal input");el.append(out,input);
+    input.oninput=()=>{o.onData(input.value);input.value=""};o.onResize(100,28);
+    return {write:d=>out.textContent+=d,resetAndWrite:d=>out.textContent=d,dispose:()=>el.replaceChildren()};
+  }}}),
   previews:()=>tabs,runtimeId:(ref,epoch,id)=>id,
   devices:{state:()=>({_tag:"Success",value:devices})},deviceAccess:async()=>({}),
   loadDevice:async()=>({fleetStream:()=>({canvas:document.createElement("canvas"),state:{hasFrame:true}})}),
@@ -132,7 +142,31 @@ window.rows=rows;
     await page.getByLabel("Close panel").click();
     await root.getByLabel(/View device/).click();
     await page.locator(".screen canvas").waitFor();
-    await page.getByLabel("Close panel").click();
+    // Pinning keeps the live view in place on the canvas and moves nothing.
+    const cardsAt = () =>
+      page.evaluate(() => ({
+        board: document.querySelector(".board").style.transform,
+        cards: [...document.querySelectorAll(".node")].map(
+          (n) => n.style.transform,
+        ),
+      }));
+    const unpinned = await cardsAt();
+    await page.waitForTimeout(300); // let the open animation settle
+    const popBox = await page.locator(".pop").boundingBox();
+    const view = await page.locator(".pop .screen-view canvas").elementHandle();
+    await page.getByLabel("Pin to canvas", { exact: true }).last().click();
+    assert.equal(await page.locator(".pop").count(), 0);
+    const pinned = page.locator(".board .tile.screen");
+    const pinBox = await pinned.boundingBox();
+    for (const k of ["x", "y", "width", "height"])
+      assert.ok(Math.abs(pinBox[k] - popBox[k]) < 2, k);
+    assert.deepEqual(await cardsAt(), unpinned);
+    assert.ok(await view.evaluate((c) => c.isConnected));
+    await root.getByLabel(/View device/).click();
+    assert.equal(await page.locator(".pop").count(), 0);
+    await pinned.getByLabel("Close panel").click();
+    assert.equal(await pinned.count(), 0);
+    assert.deepEqual(await cardsAt(), unpinned);
 
     assert.equal(await page.locator(".hub .host-load").count(), 2);
     await page.locator(".hub .host-load").first().click();
@@ -170,12 +204,94 @@ window.rows=rows;
       .waitFor();
     await page.getByLabel("Filter by machine").selectOption("");
     await page.getByLabel("Close usage").click();
+    // Thread panels are popovers: nothing on the canvas moves when they open.
+    const layout = () =>
+      page.evaluate(() => ({
+        board: document.querySelector(".board").style.transform,
+        cards: [...document.querySelectorAll(".node")].map(
+          (n) => n.style.transform + n.style.width + n.style.height,
+        ),
+      }));
+    const still = await layout();
+    await root.getByLabel("Git changes").click();
+    await page.locator(".pop.git").getByText("src/board.ts").waitFor();
+    assert.deepEqual(await layout(), still);
+    await page.getByLabel("Expand panel").click();
+    assert.ok(await page.locator(".pop.expanded").isVisible());
+    assert.ok(await page.locator(".pop-scrim").isVisible());
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".pop.expanded").count(), 0);
+    assert.equal(await page.locator(".pop").count(), 1);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".pop").count(), 0);
+    assert.equal(await page.locator("dialog[open]").count(), 1);
+    await root.getByLabel("Git changes").click();
+    await page.mouse.click(640, 900);
+    assert.equal(await page.locator(".pop").count(), 0);
+    assert.deepEqual(await layout(), still);
+    await snap("popover");
+
+    // Right-click the canvas to add a terminal exactly where you clicked.
+    await page.mouse.click(1100, 500, { button: "right" });
+    await page.getByRole("menuitem", { name: "Note" }).waitFor();
+    await page.getByRole("menuitem", { name: "Terminal" }).hover();
+    await page.locator(".ctx.sub .ctx-head").first().waitFor();
+    assert.deepEqual(
+      await page.locator(".ctx.sub .ctx-head").allTextContents(),
+      ["MacBook Pro", "Build server", "Idle server"],
+    );
+    await page.locator(".ctx.sub").getByRole("menuitem", { name: "T3 Code" }).click();
+    const term = page.locator(".board .tile.shell");
+    await term.getByText("fleet$").waitFor();
+    assert.equal(await page.locator(".ctx:not([hidden])").count(), 0);
+    assert.deepEqual(await layout(), still);
+    const shellBox = await term.boundingBox();
+    assert.ok(Math.abs(shellBox.x - 1100) < 2 && Math.abs(shellBox.y - 500) < 2);
+    const attach = await page.evaluate(() => attached.at(-1));
+    assert.equal(attach.environmentId, "A");
+    assert.equal(attach.cwd, "/example");
+    await term.getByLabel("Terminal input").fill("ls");
+    await page.waitForFunction(() =>
+      calls.some(([op, a]) => op === "write" && a.input.data === "ls"),
+    );
+    await term.getByLabel("Terminal input").press("Escape");
+    assert.equal(await page.locator("dialog[open]").count(), 1);
+    assert.equal(await term.count(), 1);
+    await term.getByLabel("Expand panel").click();
+    assert.ok(await page.locator(".tile.shell.expanded").isVisible());
+    await page.mouse.click(30, 500);
+    assert.equal(await page.locator(".tile.shell.expanded").count(), 0);
+    assert.equal(await term.count(), 1);
+    await snap("terminal-node");
+    // Reopening Fleet reattaches to the same term.
+    await page.getByLabel("Back to T3 Code").click();
+    await page.getByLabel("Fleet", { exact: true }).click();
+    await term.getByText("fleet$").waitFor();
+    const again = await page.evaluate(() => attached.at(-1));
+    assert.equal(again.threadId, attach.threadId);
+    assert.equal(await page.evaluate(() => calls.filter(([op]) => op === "close").length), 0);
+
+    // Right-click a card for its actions.
+    await root.click({ button: "right", position: { x: 120, y: 60 } });
+    await page.getByRole("menuitem", { name: /Terminal here/ }).waitFor();
+    await page.getByRole("menuitem", { name: "Open thread" }).waitFor();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".ctx:not([hidden])").count(), 0);
+    assert.equal(await page.locator("dialog[open]").count(), 1);
+
+    page.once("dialog", (d) => d.accept());
+    await term.getByLabel("End terminal").click();
+    assert.equal(await term.count(), 0);
+    assert.equal(await page.evaluate(() => calls.filter(([op]) => op === "close").length), 1);
+    assert.deepEqual(await layout(), still);
     await root.getByLabel("Session output").click();
     await page.getByText("output for 0", { exact: false }).waitFor();
     assert.equal(await page.locator(".terminal").count(), 1);
     await page.getByLabel("Close panel").click();
     await root.getByLabel("Git changes").click();
     await page.getByText("src/board.ts").waitFor();
+    await snap("git-popover");
     await page.getByLabel("Close panel").click();
     let loads = 0;
     await page.route("https://localhost:4173/**", (r) => {
@@ -201,6 +317,9 @@ window.rows=rows;
     assert.equal(loads, 1);
     await page.getByLabel("Close panel").click();
     await page.getByTitle("Group by project").click();
+    // Projects only adds frames. The machine graph stays.
+    assert.equal(await page.locator(".hub").count(), 2);
+    assert.equal(await page.locator(".frame").count(), 2);
     await snap("project");
     await page.getByLabel("Collapse project").first().click();
     assert.equal(await page.locator(".node").count(), 3);
@@ -232,8 +351,11 @@ window.rows=rows;
     });
     await page.getByAltText("Attached screenshot").waitFor();
     await snap("sticky");
+    await page.getByLabel("Close panel").click();
+    await root.getByLabel("Open note").waitFor();
     await page.reload();
     await page.getByLabel("Fleet", { exact: true }).click();
+    await root.getByLabel("Open note").click();
     await page.getByLabel("Note text").waitFor();
     assert.equal(
       await page.getByLabel("Note text").inputValue(),
@@ -245,6 +367,23 @@ window.rows=rows;
     );
     assert.equal(await page.getByAltText("Attached screenshot").count(), 1);
     assert.ok((await root.boundingBox()).width > before.width + 40);
+    await page.getByLabel("Pin to canvas", { exact: true }).last().click();
+    await page.reload();
+    await page.getByLabel("Fleet", { exact: true }).click();
+    const pinnedNote = page.locator(".board .tile.note");
+    assert.equal(
+      await pinnedNote.getByLabel("Note text").inputValue(),
+      "remember this",
+    );
+    await root.getByLabel("Show note").waitFor();
+    await pinnedNote.getByLabel("Unpin note").click();
+    assert.equal(await pinnedNote.count(), 0);
+    await root.getByLabel("Open note").click();
+    assert.equal(
+      await page.locator(".pop").getByLabel("Note text").inputValue(),
+      "remember this",
+    );
+    await page.keyboard.press("Escape");
     console.log(
       "usage, session opt-in, Git, loopback frame, project collapse, drag, resize and persistent note passed",
     );

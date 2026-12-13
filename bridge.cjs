@@ -87,6 +87,34 @@ module.exports = function attach(directory, revision, html) {
   )?.[1];
   const gpu =
     terminal && run ? "terminal: deps." + terminal + ", run: " + run + "," : "";
+  // Canvas terminals reuse the renderer from T3's sign-in terminal. Optional:
+  // without it Fleet hides the terminal option.
+  let shell = "";
+  try {
+    const auth = fs.readFileSync(
+      path.join(
+        assets,
+        files.find((f) => /^ProviderAuthTerminal-[\w-]+\.js$/.test(f)),
+      ),
+      "utf8",
+    );
+    const [, names, drawer] = auth.match(
+      /import\{([^}]*)\}from"\.\/(ThreadTerminalDrawer-[\w-]+\.js)"/,
+    );
+    const exportOf = (local) =>
+      names
+        .split(",")
+        .map((s) => s.trim().split(/\s+as\s+/))
+        .find(([e, l = e]) => l === local)?.[0];
+    const renderer = exportOf(
+      auth.match(/([\w$]+)\.create\([\w$]+,\{theme:/)?.[1],
+    );
+    const theme = exportOf(
+      auth.match(/\.create\([\w$]+,\{theme:([\w$]+)\(/)?.[1],
+    );
+    if (gpu && renderer && theme)
+      shell = `loadTerminal: () => import("./${drawer}").then(m => ({ renderer: m.${renderer}, theme: m.${theme} })),`;
+  } catch {}
   // Follow the same lazy imports as T3's Usage and preview panels.
   const readChunk = (name) => {
     const file = files.find(
@@ -161,7 +189,7 @@ module.exports = function attach(directory, revision, html) {
     previews: ${previews}, runtimeId: ${runtimeId},
     loadBrowser: () => import("./${browser.file}").then(m => ({access:m.${browserAccess}, painter:m.${painter}, connect:m.${connect}})),
     devices: server.${devices}, deviceAccess: server.${deviceAccess}, loadDevice: () => import("./${device.file}"),
-    ${gpu} status: ${status}, router: ${router}, families: ${families}, config: ${config}, git: deps.${git}, detail: deps.${exported} })
+    ${gpu} ${shell} status: ${status}, router: ${router}, families: ${families}, config: ${config}, git: deps.${git}, detail: deps.${exported} })
 ).catch(error => console.error("Fleet unavailable", error));
 `;
   fs.appendFileSync(file, link);

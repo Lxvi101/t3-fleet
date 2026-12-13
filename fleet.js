@@ -7,6 +7,7 @@ import {
   geometry,
   storageKey,
   newTile,
+  sizes,
 } from "./canvas.js";
 import {
   esc,
@@ -20,6 +21,7 @@ import {
 import { resources, compact } from "./resources.js";
 import { usagePanel } from "./usage.js";
 import { screenPanel, screenSources } from "./screens.js";
+import { shellPanel, newShell, canShell } from "./shell.js";
 const isScreen = (type) => type === "browser" || type === "device";
 const paths = {
   refresh: '<path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/>',
@@ -48,6 +50,9 @@ const paths = {
   laptop:
     '<rect x="4" y="4" width="16" height="13" rx="2"/><path d="M2 20h20"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
+  maximize: '<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>',
+  minimize: '<path d="M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7"/>',
   minus: '<path d="M5 12h14"/>',
   fit: '<path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/>',
   jump: '<path d="M6 18 18 6M7 6h11v11"/>',
@@ -84,6 +89,25 @@ const ago = (t) => {
 };
 const button = (action, icon, label) =>
   `<button data-action="${action}" title="${label}" aria-label="${label}">${svg(icon)}</button>`;
+const labels = {
+  browser: "Browser",
+  device: "Device",
+  terminal: "Session output",
+  preview: "Web preview",
+  git: "Git changes",
+  note: "Note",
+  shell: "Terminal",
+};
+// Screen-space popover sizes. They float above the canvas and never move cards.
+const panelSize = {
+  note: [340, 330],
+  git: [390, 320],
+  terminal: [500, 360],
+  preview: [600, 440],
+  browser: [620, 440],
+  device: [330, 600],
+};
+const hasNote = (t) => !!(t?.text?.trim() || t?.tasks?.length || t?.photos?.length);
 
 export function install(api) {
   if (document.querySelector("dialog[data-fleet-graph]")) return;
@@ -143,6 +167,7 @@ export function install(api) {
     <aside class="usage machines" hidden><div class="bar">Machine resources ${button("machines", "close", "Close machines")}</div><div class="machine-report"></div></aside>
     <aside class="usage quota" hidden><div class="bar"><strong>Usage</strong><button data-action="nativeUsage">Open T3 Usage ${svg("jump")}</button><button data-action="refresh" title="Refresh usage" aria-label="Refresh usage" hidden>${svg("refresh")}</button>${button("usage", "close", "Close usage")}</div><div class="report-modes"><button data-mode="weekly" aria-pressed="true">Weekly</button><button data-mode="activity" aria-pressed="false">Activity</button><button data-mode="limits" aria-pressed="false">All limits</button></div><div class="report"></div></aside>
     <aside class="usage attention" hidden><div class="bar">Needs input ${button("attention", "close", "Close requests")}</div><div class="requests"></div></aside>
+    <div class="pop-scrim" hidden></div>
     <div class="notice" role="status" hidden></div>
     <div class="empty" hidden><strong></strong><button data-action="recent">Show last 24 hours</button></div>
     <footer><span class="summary"></span>
@@ -167,7 +192,10 @@ export function install(api) {
     surface,
     first = true;
   let state = newBoard(),
-    noticeTimer;
+    noticeTimer,
+    pop = null,
+    expandedTile = null,
+    hostsNow = [];
   function notify(message) {
     const n = $(".notice");
     n.textContent = message;
@@ -195,13 +223,10 @@ export function install(api) {
   const screens = screenSources(api, queue);
   const monitor = resources(api, queue);
   const gitSubs = new Map();
-  function watchGit(cards, tiles, online) {
+  function watchGit(nodes, online) {
     const wanted = new Map();
-    for (const t of tiles)
-      if (t.type === "git") {
-        const n = cards.find((n) => n.id === t.owner);
-        if (n?.cwd && online.has(n.env)) wanted.set(key(n.env, n.cwd), n);
-      }
+    for (const n of nodes)
+      if (n?.cwd && online.has(n.env)) wanted.set(key(n.env, n.cwd), n);
     for (const [id, s] of gitSubs)
       if (!wanted.has(id)) {
         s.stop();
@@ -260,6 +285,7 @@ export function install(api) {
     dialog.style.backgroundSize = `${24 * z}px ${24 * z}px`;
     $('[data-action="reset"]').textContent = Math.round(z * 100) + "%";
     board.classList.toggle("overview", z < 0.52);
+    placePanel();
   }
   function fit(all = fullFit) {
     fullFit = all;
@@ -350,7 +376,10 @@ export function install(api) {
       for (const [id, s] of subscriptions)
         projections.set(id, store.get(s.atom)?.projection);
       const graph = readGraph(api, projections);
+      hostsNow = graph.hosts;
       const pins = kept(state);
+      // Keep the thread behind an open popover on screen and subscribed.
+      if (pop) pins.add(pop.owner);
       reconcile(graph, pins);
       const active = [...graph.nodes.values()].filter((n) => live(n.state));
       if (
@@ -437,7 +466,15 @@ export function install(api) {
       monitor.sync(graph.hosts);
       if (!$(".machines").hidden)
         update($(".machine-report"), monitor.report(graph.hosts, active));
-      watchGit(surface.cards, surface.tiles, online);
+      watchGit(
+        [
+          pop?.type === "git" && pop.owner,
+          ...surface.tiles.filter((t) => t.type === "git").map((t) => t.owner),
+        ]
+          .filter(Boolean)
+          .map((id) => graph.nodes.get(id)),
+        online,
+      );
       drawSurface(graph, projections, online);
       if ($(".quota").hidden) usagePanelView.close();
       else
@@ -462,6 +499,7 @@ export function install(api) {
             : "Show last 24 hours";
       }
       if (auto) fit();
+      placePanel();
     } catch (error) {
       console.error("Fleet graph", error);
       empty.hidden = false;
@@ -471,6 +509,7 @@ export function install(api) {
     }
   }
   function place(el, b) {
+    if (el === expandedTile) return;
     el.style.transform = `translate(${b.x}px,${b.y}px)`;
     el.style.width = b.w + "px";
     el.style.height = b.h + "px";
@@ -495,7 +534,7 @@ export function install(api) {
     return state.projects ? state.grouped : state.positions;
   }
   function origin(n) {
-    return surface.frames.find((f) => f.id === n.projectKey)?.origin;
+    return surface.frames.find((f) => f.id === n.frame)?.origin;
   }
   function expose(b) {
     const shift = (start, length, min, max) =>
@@ -506,50 +545,561 @@ export function install(api) {
     transform();
     remember();
   }
-  function addTile(type, n) {
-    const existing = Object.values(state.tiles).find(
-      (t) => t.type === type && t.owner === n?.id,
-    );
-    if (existing && type !== "note") {
-      removeTile(existing);
-      return;
-    }
-    if (n) {
-      locations()[n.id] = geometry(n, origin(n));
-      if (state.projects) state.frames[n.projectKey] = origin(n);
-    }
-    const t = newTile(type, n, surface, {
+  // A standalone sticky note is a canvas object. Thread panels use openPanel.
+  function addNote() {
+    const t = newTile("note", null, surface, {
       x: (dialog.clientWidth / 2 - x) / z,
       y: (dialog.clientHeight / 2 - y) / z,
     });
-    if (n) t.last = { x: n.x + t.x, y: n.y + t.y };
     state.tiles[t.id] = t;
-    if (!n) search.value = "";
+    search.value = "";
     auto = false;
     save();
     render();
     const el = elements.get(t.id);
     if (el) {
       expose(el.box);
-      el.querySelector("textarea,form input")?.focus({ preventScroll: true });
+      el.querySelector("textarea")?.focus({ preventScroll: true });
     }
   }
-  function removeTile(t) {
-    if (
-      t.type === "note" &&
-      (t.text || t.tasks?.length || t.photos?.length) &&
-      !window.confirm("Delete this note and its attachments?")
-    )
+
+  // Thread panels open as popovers in screen space beside their card. A
+  // popover can be pinned, which leaves it on the canvas where it is. Neither
+  // moves other cards or the viewport.
+  function noteFor(owner) {
+    return Object.values(state.tiles).find(
+      (t) => t.type === "note" && t.owner === owner,
+    );
+  }
+  const pinnedFor = (type, owner) =>
+    Object.values(state.tiles).find(
+      (t) => t.floating && t.type === type && t.owner === owner,
+    );
+  function panelElement(type, tag) {
+    const el = document.createElement(tag);
+    el.className = "tile " + (isScreen(type) ? "screen" : type);
+    el.innerHTML = `<div class="bar">${svg(type === "terminal" || type === "shell" ? "command" : type)}<strong>${labels[type]}</strong><small></small><span class="bar-tools"></span></div><div class="body"></div>`;
+    return el;
+  }
+  function popoverTools(el) {
+    el.querySelector(".bar-tools").innerHTML =
+      button("panelPin", "pin", "Pin to canvas") +
+      button("panelSize", "maximize", "Expand panel") +
+      button("panelClose", "close", "Close panel");
+  }
+  function tileTools(el, t) {
+    const label =
+      t.type === "shell"
+        ? "End terminal"
+        : t.type !== "note"
+          ? "Close panel"
+          : t.owner
+            ? "Unpin note"
+            : "Delete note";
+    const tools = el.querySelector(".bar-tools");
+    tools.innerHTML =
+      (t.type === "note" ? "" : button("tileSize", "maximize", "Expand panel")) +
+      button("dismiss", "close", label);
+    tools.querySelector('[data-action="dismiss"]').onclick = () =>
+      removeTile(t);
+    const grow = tools.querySelector('[data-action="tileSize"]');
+    if (grow) grow.onclick = () => expandTile(el);
+    if (!el.querySelector(".resize"))
+      el.insertAdjacentHTML(
+        "beforeend",
+        '<div class="resize" title="Resize"></div>',
+      );
+  }
+  function mountPanel(el, type, owner) {
+    const body = el.querySelector(".body");
+    if (isScreen(type)) el.screen = screenPanel(body, api, type);
+    if (type === "preview") {
+      const tile = { url: state.previews[owner] };
+      previewPanel(body, tile, () => {
+        state.previews[owner] = tile.url;
+        return save();
+      });
+    }
+    if (type === "note") {
+      // Only notes with content are kept, so an opened and abandoned note
+      // doesn't pin its thread to the canvas.
+      const tile = (el.note = noteFor(owner) || {
+        id: crypto.randomUUID(),
+        type: "note",
+        owner,
+      });
+      notePanel(
+        body,
+        tile,
+        () => {
+          if (tile.floating || hasNote(tile)) state.tiles[tile.id] = tile;
+          else delete state.tiles[tile.id];
+          return save();
+        },
+        notify,
+        button,
+      );
+    }
+  }
+  function openPanel(type, card) {
+    const pinned = pinnedFor(type, card.id);
+    if (pinned) {
+      // Already on the canvas. Bring it into view instead of duplicating it.
+      const el = elements.get(pinned.id);
+      if (el) {
+        expose(el.box);
+        el.classList.remove("flash");
+        void el.offsetWidth;
+        el.classList.add("flash");
+      }
       return;
-    delete state.tiles[t.id];
+    }
+    if (pop?.owner === card.id && pop.type === type) return closePanel();
+    closePanel();
+    const el = panelElement(type, "section");
+    el.classList.add("pop");
+    el.dataset.color = card.color;
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-label", labels[type]);
+    popoverTools(el);
+    dialog.append(el);
+    pop = { type, owner: card.id, el, expanded: false };
+    mountPanel(el, type, card.id);
+    render();
+    el.querySelector(".body textarea,.body form input")?.focus({
+      preventScroll: true,
+    });
+  }
+  function closePanel() {
+    if (!pop) return;
+    pop.el.screen?.stop();
+    pop.el.remove();
+    pop = null;
+    $(".pop-scrim").hidden = true;
+    queue();
+  }
+  // Move the popover onto the canvas at the same spot and size on screen.
+  // The element is reused, so a live device or browser view keeps streaming.
+  function pinPanel() {
+    if (!pop) return;
+    if (pop.expanded) resizePanel(false);
+    const { el, type, owner, rect } = pop,
+      card = elements.get(owner)?.box;
+    const at = { x: (rect.left - x) / z, y: (rect.top - y) / z };
+    const t =
+      type === "note" ? el.note : { id: crypto.randomUUID(), type, owner };
+    Object.assign(t, {
+      floating: true,
+      x: at.x - (card?.x ?? 0),
+      y: at.y - (card?.y ?? 0),
+      w: Math.max(266, Math.min(1600, rect.w / z)),
+      h: Math.max(160, Math.min(1600, rect.h / z)),
+      last: at,
+    });
+    state.tiles[t.id] = t;
+    pop = null;
+    $(".pop-scrim").hidden = true;
+    el.classList.remove("pop", "expanded");
+    el.removeAttribute("role");
+    el.removeAttribute("aria-label");
+    el.style.transform = el.style.width = el.style.height = "";
+    tileTools(el, t);
+    board.append(el);
+    elements.set(t.id, el);
+    auto = false;
+    save();
+    render();
+  }
+  function resizePanel(expanded = !pop?.expanded) {
+    if (!pop) return;
+    pop.expanded = expanded;
+    pop.el.classList.toggle("expanded", expanded);
+    $(".pop-scrim").hidden = !expanded;
+    const b = pop.el.querySelector('[data-action="panelSize"]');
+    b.innerHTML = svg(expanded ? "minimize" : "maximize");
+    b.title = expanded ? "Shrink panel" : "Expand panel";
+    b.setAttribute("aria-label", b.title);
+    placePanel();
+  }
+  function placePanel() {
+    if (!pop) return;
+    const el = pop.el;
+    if (pop.expanded) {
+      el.style.transform = el.style.width = el.style.height = "";
+      return;
+    }
+    const W = dialog.clientWidth,
+      Ht = dialog.clientHeight,
+      gap = 14,
+      [pw, ph] = panelSize[pop.type],
+      w = Math.min(pw, W - 32),
+      h = Math.min(ph, Ht - 150);
+    const b = elements.get(pop.owner)?.box;
+    // Keep the last anchor if the card leaves the canvas, so nothing jumps.
+    if (b)
+      pop.anchor = { x: b.x * z + x, y: b.y * z + y, w: b.w * z, h: b.h * z };
+    const a = pop.anchor || { x: W / 2, y: Ht / 2 - h / 2, w: 0, h: 0 };
+    let left = a.x + a.w + gap,
+      top = a.y;
+    if (left + w > W - 16) left = a.x - w - gap;
+    if (left < 16) {
+      left = a.x + a.w / 2 - w / 2;
+      top = a.y + a.h + gap + h <= Ht - 64 ? a.y + a.h + gap : a.y - h - gap;
+    }
+    left = Math.round(Math.max(16, Math.min(W - w - 16, left)));
+    top = Math.round(Math.max(72, Math.min(Ht - h - 64, top)));
+    pop.rect = { left, top, w, h };
+    el.style.width = w + "px";
+    el.style.height = h + "px";
+    el.style.transform = `translate(${left}px,${top}px)`;
+  }
+  // Show any canvas panel in the large view. The element moves, so a live
+  // terminal or device view keeps running.
+  function expandTile(el, on = el !== expandedTile) {
+    if (!on && el !== expandedTile) return;
+    if (on && expandedTile) expandTile(expandedTile, false);
+    el.classList.toggle("pop", on);
+    el.classList.toggle("expanded", on);
+    if (on) {
+      expandedTile = el;
+      el.style.transform = el.style.width = el.style.height = "";
+      dialog.append(el);
+    } else {
+      expandedTile = null;
+      board.append(el);
+      if (el.box) place(el, el.box);
+    }
+    $(".pop-scrim").hidden = !expandedTile && !pop?.expanded;
+    const b = el.querySelector('[data-action="tileSize"]');
+    if (b) {
+      b.innerHTML = svg(on ? "minimize" : "maximize");
+      b.title = on ? "Shrink panel" : "Expand panel";
+      b.setAttribute("aria-label", b.title);
+    }
+    el.shell?.focus();
+  }
+
+  // Free objects are placed exactly where they were requested and never
+  // push cards aside.
+  function addFree(t) {
+    state.tiles[t.id] = t;
+    auto = false;
+    save();
+    render();
+    const el = elements.get(t.id);
+    el?.querySelector(".body textarea,.body form input")?.focus({
+      preventScroll: true,
+    });
+    return el;
+  }
+  const freeAt = (type, at, extra) => {
+    const [w, h] = sizes[type];
+    return {
+      id: crypto.randomUUID(),
+      type,
+      x: Math.round(at.x),
+      y: Math.round(at.y),
+      w,
+      h,
+      ...extra,
+    };
+  };
+  const folderName = (path) =>
+    String(path || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
+  const rootOf = (env) =>
+    api.store.get(api.config.configValueAtom(env))?.environment?.platform
+      ?.os === "windows"
+      ? "C:\\"
+      : "/";
+  function addShell(env, cwd, label, at, owner) {
+    const [w, h] = sizes.shell;
+    const t = { ...newShell(env, cwd, label), w, h };
+    if (owner) {
+      Object.assign(t, {
+        owner: owner.id,
+        floating: true,
+        x: owner.w + 34,
+        y: 0,
+        last: { x: owner.x + owner.w + 34, y: owner.y },
+      });
+    } else Object.assign(t, { x: Math.round(at.x), y: Math.round(at.y) });
+    addFree(t)?.shell?.focus();
+  }
+
+  // Right-click menu. Canvas: add notes, previews and terminals. Card: the
+  // card's actions, plus a terminal in the thread's folder.
+  const menu = document.createElement("div");
+  menu.className = "ctx";
+  menu.setAttribute("role", "menu");
+  menu.hidden = true;
+  dialog.append(menu);
+  let sub = null;
+  function closeSub() {
+    sub?.anchor.setAttribute("aria-expanded", "false");
+    sub?.remove();
+    sub = null;
+  }
+  function closeMenu() {
+    closeSub();
+    menu.hidden = true;
+    menu.replaceChildren();
+  }
+  function fill(list, items) {
+    for (const it of items) {
+      if (it === "-") {
+        list.append(document.createElement("hr"));
+        continue;
+      }
+      if (it.heading) {
+        const h = document.createElement("div");
+        h.className = "ctx-head";
+        h.textContent = it.heading;
+        list.append(h);
+        continue;
+      }
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute(
+        "role",
+        it.checked == null ? "menuitem" : "menuitemcheckbox",
+      );
+      if (it.checked != null) b.setAttribute("aria-checked", String(it.checked));
+      b.innerHTML = `${it.icon ? svg(it.icon) : "<i></i>"}<span>${esc(it.label)}</span>${it.hint ? `<small>${esc(it.hint)}</small>` : ""}${it.items ? svg("chevron") : ""}`;
+      b.disabled = !!it.disabled;
+      if (it.items) {
+        b.dataset.sub = "";
+        b.setAttribute("aria-haspopup", "menu");
+        b.setAttribute("aria-expanded", "false");
+        b.onmouseenter = b.onclick = () => openSub(b, it.items);
+      } else {
+        b.onmouseenter = () => {
+          if (list === menu) closeSub();
+        };
+        b.onclick = () => {
+          closeMenu();
+          it.run();
+        };
+      }
+      list.append(b);
+    }
+  }
+  function position(el, left, top) {
+    const W = dialog.clientWidth,
+      Ht = dialog.clientHeight;
+    el.style.left =
+      Math.max(8, Math.min(left, W - el.offsetWidth - 8)) + "px";
+    el.style.top = Math.max(8, Math.min(top, Ht - el.offsetHeight - 8)) + "px";
+  }
+  function openSub(anchor, items) {
+    if (sub?.anchor === anchor || anchor.disabled) return;
+    closeSub();
+    sub = document.createElement("div");
+    sub.className = "ctx sub";
+    sub.setAttribute("role", "menu");
+    sub.anchor = anchor;
+    fill(sub, items);
+    dialog.append(sub);
+    const r = anchor.getBoundingClientRect();
+    let left = r.right + 4;
+    if (left + sub.offsetWidth > dialog.clientWidth - 8)
+      left = r.left - sub.offsetWidth - 4;
+    position(sub, left, r.top - 5);
+    anchor.setAttribute("aria-expanded", "true");
+  }
+  function openMenu(left, top, items) {
+    closeMenu();
+    fill(menu, items);
+    menu.hidden = false;
+    position(menu, left, top);
+    menu.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
+  }
+  function menuKeys(e) {
+    const list = sub?.contains(document.activeElement) ? sub : menu,
+      items = [...list.querySelectorAll("button:not(:disabled)")],
+      i = items.indexOf(document.activeElement),
+      active = document.activeElement;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (list === sub) {
+        const anchor = sub.anchor;
+        closeSub();
+        anchor.focus();
+      } else closeMenu();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      items[(i + step + items.length) % items.length]?.focus();
+    } else if (e.key === "ArrowRight" && active?.dataset.sub != null) {
+      e.preventDefault();
+      active.click();
+      sub?.querySelector("button:not(:disabled)")?.focus();
+    } else if (e.key === "ArrowLeft" && list === sub) {
+      e.preventDefault();
+      const anchor = sub.anchor;
+      closeSub();
+      anchor.focus();
+    } else if (e.key === "Tab") e.preventDefault();
+  }
+  function terminalChoices(at) {
+    const items = [],
+      all = store.get(projects.projectsAtom);
+    for (const h of hostsNow.filter((h) => h.online)) {
+      items.push({ heading: h.name });
+      const roots = all
+        .filter((p) => p.environmentId === h.id && p.workspaceRoot)
+        .sort((a, b) => String(a.title).localeCompare(String(b.title)))
+        .slice(0, 8);
+      for (const p of roots) {
+        const name = p.title || folderName(p.workspaceRoot);
+        items.push({
+          label: name,
+          icon: "folder",
+          run: () => addShell(h.id, p.workspaceRoot, h.name + " · " + name, at),
+        });
+      }
+      const root = rootOf(h.id);
+      items.push({
+        label: "System root",
+        hint: root,
+        icon: "computer",
+        run: () => addShell(h.id, root, h.name + " · " + root, at),
+      });
+    }
+    return items;
+  }
+  function canvasMenu(at) {
+    const shells = canShell(api) && hostsNow.some((h) => h.online);
+    return [
+      { label: "Note", icon: "note", run: () => addFree(freeAt("note", at)) },
+      {
+        label: "Web preview",
+        icon: "preview",
+        run: () => addFree(freeAt("preview", at)),
+      },
+      {
+        label: "Terminal",
+        icon: "command",
+        disabled: !shells,
+        items: shells ? terminalChoices(at) : [],
+      },
+      "-",
+      { label: "Fit graph", icon: "fit", hint: "F", run: () => actions.fit() },
+      { label: "Actual size", icon: "search", hint: "0", run: () => actions.reset() },
+      {
+        label: "Group by project",
+        icon: "groups",
+        checked: !!state.projects,
+        run: () => actions.groups(),
+      },
+    ];
+  }
+  function cardMenu(el) {
+    const n = el.box,
+      control = (a) => el.querySelector(`.controls [data-action="${a}"]`),
+      press = (a) => () => control(a)?.click();
+    const online = hostsNow.some((h) => h.id === n.env && h.online);
+    const items = [
+      {
+        label: n.native ? "Open parent thread" : "Open thread",
+        icon: "jump",
+        run: () => el.querySelector("strong").click(),
+      },
+      {
+        label: state.pins[n.id] ? "Unpin" : "Pin to canvas",
+        icon: "pin",
+        run: press("pin"),
+      },
+      "-",
+    ];
+    if (!n.native) {
+      items.push(
+        {
+          label: "Terminal here",
+          icon: "command",
+          hint: n.cwd ? folderName(n.cwd) : "",
+          disabled: !canShell(api) || !n.cwd || !online,
+          run: () =>
+            addShell(n.env, n.cwd, n.host + " · " + folderName(n.cwd), null, n),
+        },
+        { label: "Session output", icon: "spark", run: press("terminal") },
+        { label: "Git changes", icon: "git", run: press("git") },
+        { label: "Web preview", icon: "preview", run: press("preview") },
+      );
+      for (const a of ["browser", "device"])
+        if (control(a) && !control(a).hidden)
+          items.push({ label: "View " + a, icon: a, run: press(a) });
+    }
+    items.push({
+      label: control("attach")?.title || "Note",
+      icon: "note",
+      run: press("attach"),
+    });
+    return items;
+  }
+  dialog.addEventListener("contextmenu", (e) => {
+    // Text fields and panel content keep their own menu.
+    if (
+      e.target.closest(
+        "header,footer,aside,.ctx,.pop,.body,.empty,input,textarea,select",
+      )
+    ) {
+      closeMenu();
+      return;
+    }
+    e.preventDefault();
+    if (!surface) return;
+    const at = { x: (e.clientX - x) / z, y: (e.clientY - y) / z };
+    const card = e.target.closest(".node");
+    const frame = !card && e.target.closest(".frame");
+    let items = card ? cardMenu(card) : canvasMenu(at);
+    if (frame) {
+      const folded =
+        frame.querySelector(".bar button")?.getAttribute("aria-expanded") ===
+        "false";
+      items = [
+        {
+          label: folded ? "Expand project" : "Collapse project",
+          icon: "expand",
+          run: () => frame.querySelector(".bar button").click(),
+        },
+        "-",
+        ...items,
+      ];
+    }
+    openMenu(e.clientX, e.clientY, items);
+  });
+  window.addEventListener("blur", () => closeMenu());
+
+  function removeTile(t) {
+    if (t.type === "note" && t.owner && t.floating && hasNote(t)) {
+      // Unpinning an attached note keeps it. It opens from the card again.
+      for (const k of ["floating", "x", "y", "w", "h", "last"]) delete t[k];
+    } else {
+      if (
+        t.type === "note" &&
+        hasNote(t) &&
+        !window.confirm("Delete this note and its attachments?")
+      )
+        return;
+      if (
+        t.type === "shell" &&
+        !window.confirm(
+          "End this terminal? Anything running in it will be stopped.",
+        )
+      )
+        return;
+      const el = elements.get(t.id);
+      if (el === expandedTile) expandTile(el, false);
+      el?.shell?.kill();
+      delete state.tiles[t.id];
+    }
     if (t.owner && !kept(state).has(t.owner)) {
       delete state.positions[t.owner];
       delete state.grouped[t.owner];
     }
+    auto = false;
     save();
     render();
-    const parent = elements.get(t.owner);
-    if (parent) expose(parent.box);
   }
   function drawSurface(graph, projections, online) {
     const used = new Set();
@@ -582,7 +1132,7 @@ export function install(api) {
         "group:" + f.id,
         "frame",
         f,
-        `<div class="bar"><button aria-expanded="${!f.folded}" aria-label="${f.folded ? "Expand" : "Collapse"} project">${svg("expand")}</button><strong>${esc(f.name)}</strong><small>${esc(f.host)} · ${f.count}</small></div>`,
+        `<div class="bar"><button aria-expanded="${!f.folded}" aria-label="${f.folded ? "Expand" : "Collapse"} project">${svg("expand")}</button><strong>${esc(f.name)}</strong><small>${f.count} ${f.count === 1 ? "thread" : "threads"}</small></div>`,
       );
       el.querySelector("button").onclick = () => {
         state.collapsed[f.id] = !f.folded;
@@ -634,7 +1184,7 @@ export function install(api) {
               }
               save();
               render();
-            } else addTile(a === "attach" ? "note" : a, card);
+            } else openPanel(a === "attach" ? "note" : a, card);
           } else if (!e.target.closest(".resize,.badge")) {
             dialog.close();
             void router.navigate({
@@ -683,46 +1233,39 @@ export function install(api) {
             "View " + a + (count > 1 ? " (" + count + ")" : "") + " on canvas";
           b.setAttribute("aria-label", b.title);
         }
-        if (a !== "attach")
-          b.setAttribute(
-            "aria-pressed",
-            String(
-              a === "pin"
-                ? pinned
-                : surface.tiles.some((t) => t.owner === n.id && t.type === a),
-            ),
-          );
+        const type = a === "attach" ? "note" : a;
+        b.setAttribute(
+          "aria-pressed",
+          String(
+            a === "pin"
+              ? pinned
+              : (pop?.owner === n.id && pop.type === type) ||
+                !!pinnedFor(type, n.id),
+          ),
+        );
+        if (a === "attach") {
+          const noted = hasNote(noteFor(n.id));
+          b.classList.toggle("noted", noted);
+          b.title = pinnedFor("note", n.id)
+            ? "Show note"
+            : noted
+              ? "Open note"
+              : "Attach note";
+          b.setAttribute("aria-label", b.title);
+        }
       }
     }
-    for (const b of surface.tiles) {
-      const t = state.tiles[b.id],
-        n = graph.nodes.get(t.owner);
-      const el = draw(
-        t.id,
-        "tile " + (isScreen(t.type) ? "screen" : t.type),
-        b,
-      );
-      const labels = {
-        browser: "Browser",
-        device: "Device",
-        terminal: "Session output",
-        preview: "Web preview",
-        git: "Git changes",
-        note: "Note",
-      };
-      if (!el.firstChild) {
-        el.innerHTML = `<div class="bar">${svg(t.type === "terminal" ? "command" : t.type)}<strong>${labels[t.type]}</strong><small></small>${button("dismiss", "close", t.type === "note" ? "Delete note" : "Close panel")}</div><div class="body"></div><div class="resize" title="Resize"></div>`;
-        el.querySelector(".bar button").onclick = () => removeTile(t);
-        const body = el.querySelector(".body");
-        if (isScreen(t.type)) el.screen = screenPanel(body, api, t.type);
-        if (t.type === "preview") previewPanel(body, t, save);
-        if (t.type === "note") notePanel(body, t, save, notify, button);
-      }
-      const body = el.querySelector(".body");
-      el.screen?.sync(n?.ref, feeds.get(t.owner)?.[t.type] || []);
+    function refresh(el, type, owner) {
+      const n = graph.nodes.get(owner),
+        body = el.querySelector(".body");
       update(el.querySelector(".bar small"), esc(n?.title || ""));
-      if (t.type === "terminal") {
-        const output = activity(projections.get(t.owner));
+      el.screen?.sync(
+        n?.ref,
+        feeds.get(owner)?.[type] ||
+          (n && online.has(n.env) ? sources(n)[type] : []),
+      );
+      if (type === "terminal") {
+        const output = activity(projections.get(owner));
         if (body.textContent !== output) {
           const follow =
             body.scrollTop + body.clientHeight >= body.scrollHeight - 20;
@@ -730,14 +1273,36 @@ export function install(api) {
           if (follow) body.scrollTop = body.scrollHeight;
         }
       }
-      if (t.type === "git") {
-        const sub = gitSubs.get(key(n.env, n.cwd));
-        update(body, gitContent(n, sub ? store.get(sub.atom) : null));
+      if (type === "git") {
+        const sub = n && gitSubs.get(key(n.env, n.cwd));
+        update(body, gitContent(n || {}, sub ? store.get(sub.atom) : null));
       }
     }
+    for (const b of surface.tiles) {
+      const t = state.tiles[b.id];
+      if (!elements.has(t.id)) {
+        const el = panelElement(t.type, "div");
+        board.append(el);
+        elements.set(t.id, el);
+        tileTools(el, t);
+        const body = el.querySelector(".body");
+        if (t.type === "shell") el.shell = shellPanel(body, api, t);
+        else if (t.owner) mountPanel(el, t.type, t.owner);
+        else if (t.type === "preview") previewPanel(body, t, save);
+        else notePanel(body, t, save, notify, button);
+      }
+      const el = draw(t.id, "tile", b);
+      if (t.type === "shell") {
+        el.shell.sync(online.has(t.env));
+        update(el.querySelector(".bar small"), esc(t.label));
+      } else if (t.owner) refresh(el, t.type, t.owner);
+    }
+    if (pop) refresh(pop.el, pop.type, pop.owner);
     for (const [id, el] of elements)
       if (!used.has(id)) {
+        if (el === expandedTile) expandTile(el, false);
         el.screen?.stop();
+        el.shell?.stop();
         el.remove();
         elements.delete(id);
       }
@@ -747,13 +1312,25 @@ export function install(api) {
     if (dialog.open) return;
     dialog.showModal();
     try {
-      state = Object.assign(
-        newBoard(),
-        JSON.parse(localStorage.getItem(storageKey) || "{}"),
-      );
+      const saved = JSON.parse(localStorage.getItem(storageKey) || "{}");
+      // Project frames used to have a separate free layout. They now sit
+      // under their machine, so start that arrangement fresh once.
+      if (saved.layout !== 2) {
+        delete saved.grouped;
+        delete saved.frames;
+        delete saved.projectView;
+      }
+      state = Object.assign(newBoard(), saved);
     } catch {
       notify("Couldn’t read the saved canvas.");
     }
+    // Earlier builds placed thread panels on the canvas. They now open as
+    // popovers, so keep only the preview address and any attached notes.
+    for (const [id, t] of Object.entries(state.tiles))
+      if (t.owner && t.type !== "note" && !t.floating) {
+        if (t.type === "preview" && t.url) state.previews[t.owner] ??= t.url;
+        delete state.tiles[id];
+      }
     restore();
     for (const atom of [
       threads.visibleThreadShellsAtom,
@@ -766,6 +1343,9 @@ export function install(api) {
   };
   dialog.addEventListener("close", () => {
     flushView();
+    closePanel();
+    closeMenu();
+    expandedTile = null;
     for (const off of unsub.splice(0)) off();
     for (const s of subscriptions.values()) s.stop();
     subscriptions.clear();
@@ -777,6 +1357,7 @@ export function install(api) {
     gitSubs.clear();
     for (const el of elements.values()) {
       el.screen?.stop();
+      el.shell?.stop();
       el.remove();
     }
     screens.close();
@@ -844,7 +1425,10 @@ export function install(api) {
       );
       render();
     },
-    note: () => addTile("note"),
+    note: () => addNote(),
+    panelClose: () => closePanel(),
+    panelPin: () => pinPanel(),
+    panelSize: () => resizePanel(),
     minus: () => zoom(z / 1.2),
     plus: () => zoom(z * 1.2),
     reset: () => zoom(1),
@@ -889,8 +1473,26 @@ export function install(api) {
   };
   dialog.addEventListener("keydown", (e) => {
     e.stopPropagation();
+    if (!menu.hidden) {
+      menuKeys(e);
+      return;
+    }
+    // Terminals get every key, including Escape for editors like vim.
+    if (e.target.closest(".shell")) {
+      if (e.key === "Escape") e.preventDefault();
+      return;
+    }
     if (e.key === "Escape") {
       e.preventDefault();
+      if (expandedTile) {
+        expandTile(expandedTile, false);
+        return;
+      }
+      if (pop) {
+        if (pop.expanded) resizePanel(false);
+        else closePanel();
+        return;
+      }
       if (!$(".attention").hidden) {
         actions.attention();
         return;
@@ -928,6 +1530,8 @@ export function install(api) {
   dialog.addEventListener(
     "wheel",
     (e) => {
+      closeMenu();
+      if (e.target.closest(".pop,.pop-scrim")) return;
       if (e.target.closest(".body,.usage") && !e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
       if (
@@ -956,12 +1560,18 @@ export function install(api) {
     { passive: false },
   );
   dialog.onpointerdown = (e) => {
+    if (!e.target.closest(".ctx")) closeMenu();
     moved = false;
     if (
       e.button !== 0 ||
-      e.target.closest("header,footer,.empty,aside,button,.body")
+      e.target.closest("header,footer,.empty,aside,button,.body,.pop")
     )
       return;
+    if (e.target.matches(".pop-scrim")) {
+      if (expandedTile) expandTile(expandedTile, false);
+      else resizePanel(false);
+      return;
+    }
     const el = e.target
       .closest(".node,.tile,.frame .bar")
       ?.closest(".node,.tile,.frame");
@@ -985,9 +1595,9 @@ export function install(api) {
         if (
           (el.matches(".node") && obj.owner === b.id) ||
           (el.matches(".frame") &&
-            (obj.projectKey === b.id ||
+            (obj.frame === b.id ||
               surface.cards.some(
-                (n) => n.id === obj.owner && n.projectKey === b.id,
+                (n) => n.id === obj.owner && n.frame === b.id,
               )))
         )
           drag.followers.push([other, geometry(obj)]);
@@ -1025,11 +1635,14 @@ export function install(api) {
         });
     }
     place(el, b);
+    if (pop?.owner === b.id) placePanel();
   };
   dialog.onpointerup = dialog.onpointercancel = () => {
     if (!drag) return;
     const { el, b, start } = drag;
     drag = null;
+    // A click on empty canvas dismisses the popover. Panning keeps it open.
+    if (!moved && !el) closePanel();
     dialog.classList.remove("panning");
     if (moved && el) {
       el.classList.remove("moving");
@@ -1042,13 +1655,13 @@ export function install(api) {
         const t = state.tiles[b.id],
           owner = surface.cards.find((n) => n.id === t.owner);
         if (!owner) delete t.owner;
-        else if (state.projects) state.frames[owner.projectKey] = origin(owner);
+        else if (state.projects) state.frames[owner.frame] = origin(owner);
         Object.assign(t, geometry(b, owner));
         t.last = { x: b.x, y: b.y };
       } else {
         state.pins[b.id] = true;
         locations()[b.id] = geometry(b, origin(b));
-        if (state.projects) state.frames[b.projectKey] = origin(b);
+        if (state.projects) state.frames[b.frame] = origin(b);
       }
       save();
     }

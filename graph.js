@@ -396,3 +396,111 @@ export function layout(graph) {
     paths,
   };
 }
+
+// Project mode keeps the machine graph. Under each machine hub, threads are
+// grouped into one frame per project. Frames are packed into rows that wrap,
+// and a thread's subagents stay in their root's frame.
+export const FRAME_PAD = 22,
+  FRAME_HEAD = 64;
+const hash = (id) =>
+  [...id].reduce((i, c) => (31 * i + c.charCodeAt(0)) >>> 0, 0) % 4;
+export function layoutProjects(graph, collapsed = {}) {
+  const hubs = [],
+    frames = [],
+    cards = [];
+  let x = 0,
+    height = 0;
+  const count = (n) => 1 + n.children.reduce((s, c) => s + count(c), 0);
+  const active = (n) => live(n.state) || n.children.some(active);
+  for (const g of graph.groups) {
+    const blocks = new Map();
+    for (const n of g.roots) {
+      if (!blocks.has(n.projectKey)) blocks.set(n.projectKey, []);
+      blocks.get(n.projectKey).push(n);
+    }
+    const list = [...blocks].map(([id, roots]) => {
+      const folded = !!collapsed[id],
+        color = hash(id),
+        members = [];
+      const cols = folded
+        ? 1
+        : roots.length <= 2
+          ? roots.length
+          : Math.min(3, Math.ceil(Math.sqrt(roots.length / 1.3)));
+      const heights = Array(cols).fill(0);
+      const place = (n, left, top, depth) => {
+        Object.assign(n, {
+          x: left,
+          y: top,
+          w: W - depth * 22,
+          h: H,
+          color,
+          frame: id,
+        });
+        members.push(n);
+        let bottom = top + H;
+        for (const c of n.children)
+          bottom = place(
+            c,
+            left + (depth < 5 ? 22 : 0),
+            bottom + 16,
+            Math.min(depth + 1, 5),
+          );
+        return bottom;
+      };
+      if (!folded)
+        for (const n of roots) {
+          const col = heights.indexOf(Math.min(...heights));
+          heights[col] = place(n, col * (W + 24), heights[col], 0) + 24;
+        }
+      const inner = folded ? 0 : Math.max(...heights) - 24;
+      return {
+        id,
+        env: g.id,
+        name: roots[0].project || "Scratch",
+        host: g.name,
+        color,
+        folded,
+        active: roots.some(active),
+        count: roots.reduce((s, n) => s + count(n), 0),
+        members,
+        w: Math.max(348, cols * (W + 24) - 24 + 2 * FRAME_PAD),
+        h: folded ? 54 : inner + FRAME_HEAD + FRAME_PAD,
+      };
+    });
+    const wrap = Math.max(1100, ...list.map((b) => b.w));
+    let rx = 0,
+      ry = HUB_HEIGHT + 64,
+      rowH = 0,
+      width = 0;
+    for (const b of list) {
+      if (rx && rx + b.w > wrap) {
+        rx = 0;
+        ry += rowH + 32;
+        rowH = 0;
+      }
+      b.x = x + rx;
+      b.y = ry;
+      for (const n of b.members) {
+        n.x += b.x + FRAME_PAD;
+        n.y += b.y + FRAME_HEAD;
+      }
+      rx += b.w + 32;
+      rowH = Math.max(rowH, b.h);
+      width = Math.max(width, rx - 32);
+      height = Math.max(height, ry + b.h);
+      frames.push(b);
+      cards.push(...b.members);
+    }
+    width = Math.max(width, 294);
+    hubs.push({ ...g, x: x + width / 2, y: 0 });
+    x += width + 96;
+  }
+  return {
+    width: Math.max(1, x - 96),
+    height: Math.max(1, height),
+    hubs,
+    frames,
+    cards,
+  };
+}

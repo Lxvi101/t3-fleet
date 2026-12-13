@@ -63,10 +63,28 @@ try {
     revision,
     html,
   );
+  // Every local module Fleet imports. The check below fails the build if an
+  // import is missing here, instead of shipping a frontend that can't load.
+  const modules = [
+    "graph",
+    "canvas",
+    "panels",
+    "resources",
+    "usage",
+    "screens",
+    "shell",
+  ];
+  for (const id of ["fleet", ...modules]) {
+    const code = fs.readFileSync(path.join(__dirname, id + ".js"), "utf8");
+    for (const [, dep] of code.matchAll(/from "\.\/([\w-]+)\.js"/g))
+      if (!modules.includes(dep))
+        throw Error(id + ".js imports ./" + dep + ".js, which the build omits");
+  }
+  const local = new RegExp('"\\./(' + modules.join("|") + ')\\.js"', "g");
   for (const [file, name] of [
     ["fleet.js", "board-" + revision + ".js"],
     ["fleet.css", "board-" + revision + ".css"],
-    ...["graph", "canvas", "panels", "resources", "usage", "screens"].map((id) => [
+    ...modules.map((id) => [
       id + ".js",
       id + "-" + revision + ".js",
     ]),
@@ -74,10 +92,7 @@ try {
     const content = fs.readFileSync(path.join(__dirname, file), "utf8");
     fs.writeFileSync(
       path.join(stage, name),
-      content.replace(
-        /"\.\/(graph|canvas|panels|resources|usage|screens)\.js"/g,
-        '"./$1-' + revision + '.js"',
-      ),
+      content.replace(local, '"./$1-' + revision + '.js"'),
     );
   }
   fs.writeFileSync(path.join(stage, marker), version + "\n");
@@ -95,9 +110,7 @@ try {
     "assets/" + revisedEntry,
     "assets/" + revisedMain,
     "board-" + revision + ".js",
-    ...["graph", "canvas", "panels", "resources", "usage", "screens"].map(
-      (id) => id + "-" + revision + ".js",
-    ),
+    ...modules.map((id) => id + "-" + revision + ".js"),
   ]) {
     execFileSync(process.execPath, ["--input-type=module", "--check"], {
       input: fs.readFileSync(path.join(stage, name)),

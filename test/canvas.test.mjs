@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { key, filterGraph } from "../graph.js";
-import { newBoard, arrange, kept, newTile, geometry } from "../canvas.js";
+import { newBoard, arrange, kept, geometry } from "../canvas.js";
 import {
   previewURL,
   usageFor,
@@ -48,37 +48,71 @@ function fixture(state) {
     nodes,
   );
 }
-test("manual geometry and thread panels persist after completion, with negative bounds", () => {
+test("manual geometry persists after completion, with negative bounds", () => {
   const s = newBoard();
   assert.equal(fixture(s).cards.length, 1);
   s.pins[id] = true;
   s.positions[id] = { x: -600, y: -150, w: 412, h: 260 };
-  const v = fixture(s),
-    n = v.cards.find((n) => n.id === id);
+  const v = fixture(s);
   assert.equal(v.left, -600);
-  const t = newTile("terminal", n, v);
-  s.tiles[t.id] = t;
+  assert.equal(v.cards.length, 2);
   delete s.pins[id];
-  s.positions[id].x += 101;
-  const m = fixture(JSON.parse(JSON.stringify(s)));
-  assert.equal(m.tiles[0].x, n.x + 101 + t.x);
-  assert.equal(m.cards.length, 2);
-  delete s.tiles[t.id];
   assert.equal(fixture(s).cards.length, 1);
 });
-test("project layout retains separate local coordinates and folds panels with owner", () => {
+test("attached notes keep their thread but never move cards or add canvas tiles", () => {
+  const s = newBoard();
+  s.pins[id] = true;
+  const before = fixture(s);
+  delete s.pins[id];
+  s.tiles.n = { id: "n", type: "note", owner: id, text: "remember" };
+  const after = fixture(s);
+  assert.equal(after.tiles.length, 0);
+  assert.deepEqual(
+    after.cards.map(({ id, x, y, w, h }) => [id, x, y, w, h]),
+    before.cards.map(({ id, x, y, w, h }) => [id, x, y, w, h]),
+  );
+  // A note whose thread no longer exists stays where it was last placed.
+  s.tiles.n.owner = key("a", "gone");
+  s.tiles.n.last = { x: 40, y: 50 };
+  const orphan = fixture(s).tiles;
+  assert.equal(orphan.length, 1);
+  assert.deepEqual([orphan[0].x, orphan[0].y], [40, 50]);
+});
+test("pinned panels follow their thread without moving any card", () => {
+  const s = newBoard();
+  s.pins[id] = true;
+  const before = fixture(s);
+  const n = before.cards.find((c) => c.id === id);
+  delete s.pins[id];
+  // Deliberately overlaps the other card.
+  s.tiles.p = {
+    id: "p",
+    type: "device",
+    owner: id,
+    floating: true,
+    x: 20,
+    y: 30,
+    w: 330,
+    h: 600,
+  };
+  const after = fixture(s);
+  assert.deepEqual(
+    after.cards.map(({ id, x, y }) => [id, x, y]),
+    before.cards.map(({ id, x, y }) => [id, x, y]),
+  );
+  assert.deepEqual([after.tiles[0].x, after.tiles[0].y], [n.x + 20, n.y + 30]);
+});
+test("project layout retains separate local coordinates and folds", () => {
   const s = newBoard();
   s.projects = true;
   s.pins[id] = true;
   const v = fixture(s),
     n = v.cards.find((n) => n.id === id);
   s.grouped[id] = geometry(n, v.frames.find((f) => f.id === "acme").origin);
-  const tile = newTile("note", n, v);
-  s.tiles[tile.id] = tile;
   s.collapsed.acme = true;
-  assert.equal(fixture(s).tiles.length, 0);
+  assert.equal(fixture(s).cards.length, 1);
   s.collapsed.acme = false;
-  assert.equal(fixture(s).tiles.length, 1);
+  assert.equal(fixture(s).cards.length, 2);
   s.projects = false;
   assert.equal(fixture(s).frames.length, 0);
 });
@@ -181,4 +215,57 @@ test("automatic project frames wrap, avoid dragged frames and keep their cards i
             a.y + a.h <= c.y,
         );
   }
+});
+
+test("project mode keeps machine hubs and frames each machine's projects below it", () => {
+  const s = newBoard();
+  s.projects = true;
+  const node = (env, id, project) => [
+    key(env, id),
+    {
+      id: key(env, id),
+      env,
+      host: env,
+      projectKey: key(env, project),
+      project,
+      title: id,
+      state: "Running",
+    },
+  ];
+  const nodes = new Map([
+    node("a", "1", "web"),
+    node("a", "2", "web"),
+    node("a", "3", "api"),
+    node("b", "4", "web"),
+  ]);
+  const v = arrange(
+    filterGraph({ hosts: [{ id: "a" }, { id: "b" }], nodes }, "live", ""),
+    s,
+    nodes,
+  );
+  assert.equal(v.hubs.length, 2);
+  assert.equal(v.frames.length, 3);
+  for (const f of v.frames) {
+    const hub = v.hubs.find((h) => h.id === f.env);
+    assert.ok(f.y > hub.y + hub.h, "frame sits below its machine");
+    for (const n of v.cards.filter((n) => n.frame === f.id))
+      assert.ok(
+        n.x > f.x && n.x + n.w < f.x + f.w && n.y > f.y && n.y + n.h < f.y + f.h,
+      );
+  }
+  // Frames of one machine stay out of the other machine's column.
+  const right = Math.max(
+    ...v.frames.filter((f) => f.env === "a").map((f) => f.x + f.w),
+  );
+  assert.ok(v.frames.find((f) => f.env === "b").x > right);
+  // A free terminal over the cards moves nothing.
+  const before = v.cards.map((n) => [n.id, n.x, n.y]);
+  s.tiles.t = { id: "t", type: "shell", x: v.cards[0].x, y: v.cards[0].y, w: 580, h: 360 };
+  const after = arrange(
+    filterGraph({ hosts: [{ id: "a" }, { id: "b" }], nodes }, "live", ""),
+    s,
+    nodes,
+  );
+  assert.deepEqual(after.cards.map((n) => [n.id, n.x, n.y]), before);
+  assert.equal(after.tiles.length, 1);
 });

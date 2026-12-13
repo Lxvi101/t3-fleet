@@ -1489,3 +1489,235 @@
 #t3-fleet .daily div:hover span {
   background: #ffc2a3;
 }
+
+/* Thread panels float above the canvas, so opening one never moves cards. */
+#t3-fleet .tile.pop {
+  z-index: 6;
+  cursor: default;
+  border-color: color-mix(in srgb, var(--tone) 38%, #ffffff14);
+  background: #1a1b1a;
+  box-shadow:
+    0 0 0 1px #0006,
+    0 18px 60px #000a;
+  transform-origin: top left;
+  animation: fleet-pop-in 0.16s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+  will-change: transform;
+}
+#t3-fleet .tile.pop.note {
+  background: linear-gradient(145deg, #383226, #29251e);
+}
+#t3-fleet .pop .bar {
+  cursor: default;
+}
+#t3-fleet .pop .bar [data-action="panelSize"] {
+  margin-left: 2px;
+}
+#t3-fleet .pop .bar small {
+  margin-left: auto;
+}
+#t3-fleet .tile.pop.expanded {
+  position: absolute;
+  inset: 70px max(24px, 6vw) 64px;
+  width: auto;
+  height: auto;
+  z-index: 8;
+  animation: fleet-modal-in 0.2s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+#t3-fleet .tile.pop.screen.expanded .screen-view :is(canvas, img) {
+  object-fit: contain;
+}
+#t3-fleet .pop-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  background: #0a0b0ab8;
+  backdrop-filter: blur(3px);
+  cursor: zoom-out;
+  animation: fleet-fade 0.18s ease-out;
+}
+#t3-fleet .controls button.noted {
+  position: relative;
+  color: #f7d78d;
+}
+#t3-fleet .controls button.noted:after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #f7d78d;
+}
+#t3-fleet .usage,
+#t3-fleet .notice {
+  z-index: 9;
+}
+@keyframes fleet-pop-in {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+@keyframes fleet-modal-in {
+  from {
+    opacity: 0;
+    scale: 0.985;
+  }
+}
+@keyframes fleet-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #t3-fleet .tile.pop,
+  #t3-fleet .pop-scrim {
+    animation: none;
+  }
+}
+#t3-fleet .bar-tools {
+  display: flex;
+  gap: 2px;
+  flex: none;
+}
+#t3-fleet .tile.flash {
+  animation: fleet-flash 0.9s ease-out;
+}
+@keyframes fleet-flash {
+  30% {
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--tone) 70%, transparent),
+      0 10px 24px #0004;
+  }
+}
+
+/* Right-click menu */
+#t3-fleet .ctx {
+  position: absolute;
+  z-index: 20;
+  min-width: 210px;
+  max-width: 300px;
+  max-height: min(70vh, 520px);
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid #ffffff1f;
+  border-radius: 12px;
+  background: #1e201ffa;
+  box-shadow:
+    0 0 0 1px #0007,
+    0 16px 40px #000b;
+  cursor: default;
+  scrollbar-width: thin;
+  animation: fleet-fade 0.1s ease-out;
+}
+#t3-fleet .ctx button {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  gap: 9px;
+  border-radius: 7px;
+  color: #e6e7e2;
+  text-align: left;
+  white-space: nowrap;
+}
+#t3-fleet .ctx button > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: #b4b7b1;
+}
+#t3-fleet .ctx button > i {
+  width: 15px;
+  flex: none;
+}
+#t3-fleet .ctx button span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#t3-fleet .ctx button small {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #8d908b;
+  font:
+    11px ui-monospace,
+    monospace;
+}
+#t3-fleet .ctx button > svg:last-child:not(:first-child) {
+  width: 13px;
+  height: 13px;
+}
+#t3-fleet .ctx button:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: #ffffff12;
+  color: white;
+  outline: none;
+}
+#t3-fleet .ctx button:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: none;
+}
+#t3-fleet .ctx button[aria-checked="true"]::after {
+  content: "✓";
+  color: var(--hot);
+  font-size: 12px;
+}
+#t3-fleet .ctx hr {
+  border: 0;
+  border-top: 1px solid #ffffff14;
+  margin: 5px 4px;
+}
+#t3-fleet .ctx-head {
+  padding: 8px 9px 4px;
+  color: #8d908b;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+#t3-fleet .ctx-head:not(:first-child) {
+  margin-top: 4px;
+  border-top: 1px solid #ffffff10;
+}
+
+/* Terminal node */
+#t3-fleet .tile.shell {
+  --tone: #9fe3c0;
+  background: #0f1110;
+}
+#t3-fleet .shell .body {
+  padding: 0;
+  display: flex;
+  position: relative;
+  background: #0f1110;
+}
+#t3-fleet .shell-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 6px 4px 4px 8px;
+  position: relative;
+  overflow: hidden;
+}
+#t3-fleet .shell-state {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 12px;
+  border-radius: 8px;
+  background: #252724f0;
+  color: #eee;
+  font-size: 12px;
+}
+#t3-fleet .shell-state button {
+  padding: 3px 9px;
+  background: #ffffff14;
+  color: var(--tone);
+}

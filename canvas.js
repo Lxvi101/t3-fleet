@@ -1,7 +1,17 @@
-import { layout, live, key, H, W, HUB_HEIGHT } from "./graph.js";
+import {
+  layout,
+  layoutProjects,
+  live,
+  key,
+  H,
+  HUB_HEIGHT,
+  FRAME_PAD,
+  FRAME_HEAD,
+} from "./graph.js";
 
 export const storageKey = "fleet.canvas.v1";
 export const newBoard = () => ({
+  layout: 2,
   projects: false,
   pins: {},
   positions: {},
@@ -9,6 +19,7 @@ export const newBoard = () => ({
   frames: {},
   collapsed: {},
   tiles: {},
+  previews: {},
 });
 export function kept(state) {
   const ids = new Set(Object.keys(state.pins));
@@ -45,8 +56,9 @@ export function bounds(items) {
     height: Math.max(...items.map((b) => b.y + b.h)) - top,
   };
 }
-const sizes = {
+export const sizes = {
   note: [300, 232],
+  shell: [580, 360],
   git: [350, 244],
   terminal: [424, 280],
   preview: [510, 370],
@@ -110,156 +122,44 @@ function edge(a, b, active, remote = false) {
   };
 }
 
-// Attached panels use offsets from the thread. Project layouts use coordinates
-// local to their frame, so switching views never overwrites a freeform layout.
-export function arrange(graph, state, allNodes, query = "") {
-  const base = layout(graph),
-    cards = [],
-    frames = [],
-    tiles = [],
-    paths = [];
-  const hubs = state.projects
-    ? []
-    : base.hubs.map((g) => ({ ...g, x: g.x - 147, w: 294, h: HUB_HEIGHT }));
-  const positions = state.projects ? state.grouped : state.positions;
-  const children = new Map();
+// Free canvas objects: standalone notes, web previews and terminals, plus a
+// note whose thread no longer exists, shown where it was last placed. None of
+// them take part in layout, so adding or moving one never shifts a card.
+function freeTiles(state, allNodes, query) {
+  const tiles = [],
+    q = query.toLowerCase();
   for (const tile of Object.values(state.tiles)) {
-    if (!tile.owner || !allNodes.has(tile.owner)) {
-      if (
-        tile.type === "note" &&
-        (!query || tile.text?.toLowerCase().includes(query.toLowerCase()))
-      )
-        tiles.push({ ...tile, color: 3, ...(tile.owner ? tile.last : null) });
-    } else {
-      if (!children.has(tile.owner)) children.set(tile.owner, []);
-      children.get(tile.owner).push(tile);
+    if (tile.floating) continue;
+    if (tile.owner) {
+      if (tile.type !== "note" || allNodes.has(tile.owner) || !tile.last)
+        continue;
     }
+    if (q && tile.type === "note" && !tile.text?.toLowerCase().includes(q))
+      continue;
+    tiles.push({ ...tile, color: 3, ...(tile.owner ? tile.last : null) });
   }
-  const groups = new Map();
-  for (const n of base.cards) {
-    const id = state.projects ? n.projectKey : "";
-    if (!groups.has(id)) groups.set(id, []);
-    groups.get(id).push(n);
-  }
-  let changed = false;
-  // Lay out automatic frames around manual frames and standalone notes.
-  const taken = [...tiles];
-  const order = [...groups].sort(
-    ([a], [b]) => Number(!!state.frames[b]) - Number(!!state.frames[a]),
-  );
-  const wrap = Math.max(1140, Math.sqrt(base.cards.length) * 400);
-  let left = 0,
-    top = 0,
-    bottom = 0;
-  for (const [id, nodes] of order) {
-    const color =
-      [...id].reduce((i, c) => (31 * i + c.charCodeAt(0)) >>> 0, 0) % 4;
-    const folded = state.projects && state.collapsed[id] && !query;
-    const members = [],
-      extras = [];
-    const occupied = state.projects ? [] : [...tiles, ...hubs];
-    const cols = Math.min(4, Math.ceil(Math.sqrt(nodes.length / 1.6)));
-    function place(n, i, saved) {
-      if (state.projects) {
-        n.x = (i % cols) * (W + 24);
-        n.y = Math.floor(i / cols) * (H + 24);
-        n.w = W;
-        n.color = color;
-      }
-      n.h = H;
-      if (saved) {
-        if (
-          n.x !== saved.x ||
-          n.y !== saved.y ||
-          n.w !== saved.w ||
-          n.h !== saved.h
-        )
-          changed = true;
-        Object.assign(n, saved);
-        n.fixed = true;
-      }
-      const panels = (children.get(n.id) || []).map((t) => ({
-        ...t,
-        x: n.x + t.x,
-        y: n.y + t.y,
-        color: n.color,
-      }));
-      if (
-        !saved &&
-        occupied.length &&
-        (state.projects || changed || tiles.length || children.size)
-      ) {
-        const initial = n.y;
-        clearBelow(n, occupied);
-        if (initial !== n.y) {
-          changed = true;
-          for (const t of panels) t.y += n.y - initial;
-        }
-      }
-      occupied.push(n, ...panels);
-      members.push(n);
-      extras.push(...panels);
-    }
-    if (!folded) {
-      nodes.forEach((n, i) => {
-        if (positions[n.id]) place(n, i, positions[n.id]);
+  return tiles;
+}
+// Panels pinned from a popover follow their thread but stay out of layout.
+function pinnedTiles(state, allNodes, index) {
+  const tiles = [];
+  for (const tile of Object.values(state.tiles)) {
+    if (!tile.floating) continue;
+    const owner = index.get(tile.owner);
+    if (owner)
+      tiles.push({
+        ...tile,
+        x: owner.x + tile.x,
+        y: owner.y + tile.y,
+        color: owner.color,
       });
-      nodes.forEach((n, i) => {
-        if (!positions[n.id]) place(n, i);
-      });
-    }
-    if (state.projects) {
-      const area = bounds([...members, ...extras]);
-      const w = Math.max(348, area.width + 44);
-      const h = folded ? 54 : area.height + 86;
-      let origin = state.frames[id];
-      if (!origin) {
-        if (left && left + w > wrap) {
-          left = 0;
-          top = bottom + 38;
-        }
-        const slot = { x: left, y: top, w, h };
-        clearBelow(slot, taken);
-        origin = { x: slot.x + 22 - area.left, y: slot.y + 64 - area.top };
-        left = slot.x + w + 38;
-        bottom = Math.max(bottom, slot.y + h);
-      }
-      const frame = {
-        id,
-        name: nodes[0].project || "Scratch",
-        host: nodes[0].host,
-        count: nodes.length,
-        color,
-        folded,
-        origin,
-        x: origin.x + area.left - 22,
-        y: origin.y + area.top - 64,
-        w,
-        h,
-      };
-      for (const b of [...members, ...extras]) {
-        b.x += origin.x;
-        b.y += origin.y;
-      }
-      taken.push(frame);
-      frames.push(frame);
-    }
-    cards.push(...members);
-    tiles.push(...extras);
+    else if (!allNodes.has(tile.owner) && tile.last)
+      tiles.push({ ...tile, ...tile.last, color: 3 });
   }
+  return tiles;
+}
+function finish(cards, hubs, frames, tiles, paths) {
   const index = new Map(cards.map((n) => [n.id, n]));
-  const hosts = new Map(hubs.map((h) => [h.id, h]));
-  if (!state.projects && !changed) paths.push(...base.paths);
-  else
-    for (const n of cards) {
-      const parent = index.get(n.parent) || hosts.get(n.env);
-      if (parent && parent !== n) {
-        n.topPort = parent.y + parent.h <= n.y;
-        paths.push(
-          edge(parent, n, live(n.state), !!parent.env && parent.env !== n.env),
-        );
-      }
-    }
   for (const t of tiles) {
     const owner = index.get(t.owner);
     if (owner) paths.push(edge(owner, t, true));
@@ -272,4 +172,128 @@ export function arrange(graph, state, allNodes, query = "") {
     paths,
     ...bounds([...cards, ...hubs, ...frames, ...tiles]),
   };
+}
+const hubBox = (g) => ({ ...g, x: g.x - 147, w: 294, h: HUB_HEIGHT });
+
+export function arrange(graph, state, allNodes, query = "") {
+  if (state.projects) return arrangeProjects(graph, state, allNodes, query);
+  const base = layout(graph),
+    cards = [],
+    paths = [];
+  const hubs = base.hubs.map(hubBox);
+  const free = freeTiles(state, allNodes, query);
+  let changed = false;
+  const occupied = [...hubs];
+  function place(n, saved) {
+    n.h = H;
+    if (saved) {
+      if (
+        n.x !== saved.x ||
+        n.y !== saved.y ||
+        n.w !== saved.w ||
+        n.h !== saved.h
+      )
+        changed = true;
+      Object.assign(n, saved);
+      n.fixed = true;
+    } else if (changed) {
+      // Automatic cards make room for cards the user placed by hand.
+      const initial = n.y;
+      clearBelow(n, occupied);
+      if (initial !== n.y) changed = true;
+    }
+    occupied.push(n);
+    cards.push(n);
+  }
+  for (const n of base.cards)
+    if (state.positions[n.id]) place(n, state.positions[n.id]);
+  for (const n of base.cards) if (!state.positions[n.id]) place(n);
+  const index = new Map(cards.map((n) => [n.id, n]));
+  const hosts = new Map(hubs.map((h) => [h.id, h]));
+  if (!changed) paths.push(...base.paths);
+  else
+    for (const n of cards) {
+      const parent = index.get(n.parent) || hosts.get(n.env);
+      if (parent && parent !== n) {
+        n.topPort = parent.y + parent.h <= n.y;
+        paths.push(
+          edge(parent, n, live(n.state), !!parent.env && parent.env !== n.env),
+        );
+      }
+    }
+  const tiles = [...free, ...pinnedTiles(state, allNodes, index)];
+  return finish(cards, hubs, [], tiles, paths);
+}
+
+// Project mode keeps the machine hubs and wraps each machine's threads in
+// project frames. Frames can be dragged. Cards dragged inside a frame keep
+// coordinates local to it, so switching modes never overwrites either layout.
+function arrangeProjects(graph, state, allNodes, query) {
+  const base = layoutProjects(graph, query ? {} : state.collapsed);
+  const hubs = base.hubs.map(hubBox),
+    cards = [],
+    frames = [],
+    paths = [];
+  const taken = [...hubs];
+  const order = [...base.frames].sort(
+    (a, b) => Number(!!state.frames[b.id]) - Number(!!state.frames[a.id]),
+  );
+  for (const f of order) {
+    const manual = state.frames[f.id];
+    const origin = manual ? { ...manual } : { x: f.x, y: f.y };
+    for (const n of f.members) {
+      const saved = state.grouped[n.id];
+      if (saved) {
+        Object.assign(n, {
+          x: origin.x + saved.x,
+          y: origin.y + saved.y,
+          w: saved.w,
+          h: saved.h,
+        });
+        n.fixed = true;
+      } else {
+        n.x += origin.x - f.x;
+        n.y += origin.y - f.y;
+      }
+    }
+    const rect = { x: origin.x, y: origin.y, w: f.w, h: f.h };
+    if (f.members.length) {
+      const a = bounds(f.members);
+      const right = Math.max(rect.x + rect.w, a.left + a.width + FRAME_PAD),
+        bottom = Math.max(rect.y + rect.h, a.top + a.height + FRAME_PAD);
+      rect.x = Math.min(rect.x, a.left - FRAME_PAD);
+      rect.y = Math.min(rect.y, a.top - FRAME_HEAD);
+      rect.w = right - rect.x;
+      rect.h = bottom - rect.y;
+    }
+    if (!manual) {
+      // A frame that grew pushes later automatic frames down, never sideways.
+      const before = rect.y;
+      clearBelow(rect, taken);
+      const dy = rect.y - before;
+      origin.y += dy;
+      for (const n of f.members) n.y += dy;
+    }
+    taken.push(rect);
+    frames.push({ ...f, members: undefined, origin, ...rect });
+    cards.push(...f.members);
+  }
+  const index = new Map(cards.map((n) => [n.id, n]));
+  const hosts = new Map(hubs.map((h) => [h.id, h]));
+  for (const f of frames) {
+    const hub = hosts.get(f.env);
+    if (hub) paths.push({ ...edge(hub, f, f.active), color: hub.color });
+  }
+  for (const n of cards) {
+    const parent = index.get(n.parent);
+    if (parent && parent !== n) {
+      n.topPort = parent.y + parent.h <= n.y;
+      paths.push(edge(parent, n, live(n.state), parent.env !== n.env));
+    }
+  }
+  const tiles = [
+    ...freeTiles(state, allNodes, query),
+    ...pinnedTiles(state, allNodes, index),
+  ];
+  return finish(cards, hubs, frames, tiles, paths);
 }
