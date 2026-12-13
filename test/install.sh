@@ -21,7 +21,7 @@ refused() { if sh "$src/install.sh" "$@" > "$temp/out" 2>&1; then cat "$temp/out
 run --no-updater
 test -s "$target/index.html"
 grep -q "View → Use Custom Frontend" "$temp/out"
-test "$(git -C "$HOME/.t3/frontend-src/fleet" describe --tags)" = v1.0.0
+test "$(git -C "$HOME/.t3/frontend-src/fleet" rev-parse HEAD)" = "$(git -C "$temp/remote.git" rev-parse 'v1.0.0^{commit}')"
 echo "Fresh install builds the tagged release and explains activation"
 
 printf '{"customFrontend":{"directory":"%s"}}\n' "$target" > "$settings"
@@ -50,6 +50,12 @@ run --no-updater
 grep -q "on branch main" "$temp/out"
 test -s "$target/index.html"
 echo "A checkout that follows a branch stays on it"
+
+rm -rf "$HOME/.t3/frontend-src/fleet"
+FLEET_VERSION=v9.9.9 refused --no-updater
+grep -q "Couldn't download Fleet v9.9.9" "$temp/out"
+test ! -e "$HOME/.t3/frontend-src/fleet"
+echo "A failed download leaves nothing behind"
 
 mkdir -p "$temp/other"
 FLEET_DIR="$temp/other" refused --no-updater

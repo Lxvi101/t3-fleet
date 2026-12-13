@@ -88,6 +88,13 @@ step "Checking requirements"
 git --version >/dev/null 2>&1 ||
   fail "Git is required. Install Apple's Command Line Tools with: xcode-select --install"
 
+# Fetch one release (or branch) and check it out. Plain fetches avoid the
+# noisy warnings `git clone --branch` prints for annotated tags.
+checkout_version() {
+  git -C "$dir" fetch --quiet --depth 1 origin "$version" &&
+    git -C "$dir" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+}
+
 if [ -d "$dir/.git" ]; then
   [ -z "$(git -C "$dir" status --porcelain)" ] ||
     fail "$dir has local changes. Commit or stash them, then run the installer again."
@@ -97,15 +104,17 @@ if [ -d "$dir/.git" ]; then
     git -C "$dir" pull --quiet --ff-only
   else
     step "Updating Fleet to $version"
-    git -C "$dir" fetch --quiet --depth 1 origin "$version"
-    git -C "$dir" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+    checkout_version || fail "Couldn't download Fleet $version."
   fi
 elif [ -e "$dir" ]; then
   fail "$dir exists but isn't a Fleet checkout. Move it away or set FLEET_DIR."
 else
   step "Downloading Fleet $version"
-  mkdir -p "$(dirname "$dir")"
-  git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$version" "$repo" "$dir"
+  mkdir -p "$dir"
+  git -C "$dir" init --quiet
+  git -C "$dir" remote add origin "$repo"
+  # A failed first download leaves nothing behind for the next attempt.
+  checkout_version || { rm -rf "$dir"; fail "Couldn't download Fleet $version from $repo."; }
 fi
 
 step "Building Fleet into T3 Code's frontend folder"
