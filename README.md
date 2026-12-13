@@ -9,7 +9,7 @@ See which agents are running, which threads need attention and which machines ha
 You need a signed copy of **T3 Code (Beta)** with **View → Use Custom Frontend…** and Git. Tested with T3 Code **0.1.16**. Remote hosts can run any operating system.
 
 ```sh
-curl -fsSL https://github.com/Lxvi101/t3-fleet/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/Lxvi101/t3-grid/releases/latest/download/install.sh | sh
 ```
 
 The installer downloads the release into `~/.t3/frontend-src/fleet` and builds Fleet into `~/.t3/frontends/t3-fleet`. The build checks T3 Code's signature and runs the tests, using the app's bundled runtime, so no Node, Bun, server or MCP setup is needed. The installed app is only read, never modified. The installer also adds a small updater that rebuilds Fleet when T3 Code updates. Skip it with `sh -s -- --no-updater`.
@@ -22,7 +22,7 @@ For another app location, set `T3_APP="/path/to/T3 Code (Beta).app"` before `sh`
 <summary>Install by hand to review the code first</summary>
 
 ```sh
-git clone --branch v1.0.0 https://github.com/Lxvi101/t3-fleet.git "$HOME/.t3/frontend-src/fleet"
+git clone --branch v1.0.0 https://github.com/Lxvi101/t3-grid.git "$HOME/.t3/frontend-src/fleet"
 cd "$HOME/.t3/frontend-src/fleet"
 ./build.sh
 ./install-updater.sh   # optional
@@ -31,7 +31,7 @@ cd "$HOME/.t3/frontend-src/fleet"
 Then select the folder in T3 Code as above.
 </details>
 
-The [legacy standalone dashboard](https://github.com/Lxvi101/t3-fleet/tree/legacy) has its own installer. Keep existing standalone installations in a separate directory.
+The [legacy standalone dashboard](https://github.com/Lxvi101/t3-grid/tree/legacy) has its own installer. Keep existing standalone installations in a separate directory.
 
 ## Update or remove
 
@@ -40,7 +40,7 @@ Run the install command again to update to the latest release. It keeps your can
 To remove Fleet, first choose **View → Restore Bundled Frontend** in T3 Code, then run:
 
 ```sh
-curl -fsSL https://github.com/Lxvi101/t3-fleet/releases/latest/download/install.sh | sh -s -- --uninstall
+curl -fsSL https://github.com/Lxvi101/t3-grid/releases/latest/download/install.sh | sh -s -- --uninstall
 ```
 
 This removes the updater and the built frontend and leaves the source checkout for you to delete.

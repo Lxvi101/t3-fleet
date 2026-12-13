@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fleet Canvas for T3 Code: install, update or remove.
 #
-#   curl -fsSL https://github.com/Lxvi101/t3-fleet/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/Lxvi101/t3-grid/releases/latest/download/install.sh | sh
 #
 # Options (after `sh -s --` when piped):
 #   --no-updater   don't rebuild Fleet automatically when T3 Code updates
@@ -14,7 +14,7 @@
 set -eu
 
 version=${FLEET_VERSION:-v1.0.0}
-repo=${FLEET_REPO:-https://github.com/Lxvi101/t3-fleet.git}
+repo=${FLEET_REPO:-https://github.com/Lxvi101/t3-grid.git}
 dir=${FLEET_DIR:-"$HOME/.t3/frontend-src/fleet"}
 app=${T3_APP:-"/Applications/T3 Code (Beta).app"}
 target="$HOME/.t3/frontends/t3-fleet"
@@ -44,10 +44,10 @@ for arg in "$@"; do
     --uninstall) action=uninstall ;;
     -h | --help)
       say "Fleet Canvas installer $version for T3 Code on macOS."
-      say "Install:   curl -fsSL https://github.com/Lxvi101/t3-fleet/releases/latest/download/install.sh | sh"
+      say "Install:   curl -fsSL https://github.com/Lxvi101/t3-grid/releases/latest/download/install.sh | sh"
       say "Options:   --no-updater, --uninstall (pass after 'sh -s --' when piping)"
       say "Settings:  FLEET_VERSION, T3_APP, FLEET_DIR"
-      say "The old standalone dashboard lives on https://github.com/Lxvi101/t3-fleet/tree/legacy"
+      say "The old standalone dashboard lives on https://github.com/Lxvi101/t3-grid/tree/legacy"
       exit 0
       ;;
     *) fail "Unknown option $arg. Try --help." ;;
@@ -138,4 +138,4 @@ else
 fi
 say ""
 say "Update: run the same command again."
-say "Remove: curl -fsSL https://github.com/Lxvi101/t3-fleet/releases/latest/download/install.sh | sh -s -- --uninstall"
+say "Remove: curl -fsSL https://github.com/Lxvi101/t3-grid/releases/latest/download/install.sh | sh -s -- --uninstall"

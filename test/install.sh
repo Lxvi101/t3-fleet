@@ -10,7 +10,7 @@ trap 'rm -rf "$temp"' EXIT
 export HOME="$temp/home"
 mkdir -p "$HOME/.t3/userdata"
 git clone --quiet --bare "$src" "$temp/remote.git"
-git -C "$temp/remote.git" tag v1.0.0 HEAD
+git -C "$temp/remote.git" tag -f v1.0.0 HEAD >/dev/null
 export FLEET_REPO="$temp/remote.git"
 target="$HOME/.t3/frontends/t3-fleet"
 settings="$HOME/.t3/userdata/desktop-settings.json"
