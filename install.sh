@@ -1,11 +1,141 @@
 #!/bin/sh
-# Older public install links used main/install.sh. Keep those links informative
-# without automatically installing a service or activating desktop code.
-cat <<'HELP'
-T3 Fleet now runs as a custom frontend inside T3 Code on macOS.
-Install Fleet Canvas from https://github.com/Lxvi101/t3-fleet#install-on-macos
+# Fleet Canvas for T3 Code: install, update or remove.
+#
+#   curl -fsSL https://github.com/Lxvi101/t3-fleet/releases/latest/download/install.sh | sh
+#
+# Options (after `sh -s --` when piped):
+#   --no-updater   don't rebuild Fleet automatically when T3 Code updates
+#   --uninstall    remove the updater and the built frontend
+#   --help         show this help
+# Environment:
+#   FLEET_VERSION  release tag or branch to install (default: this release)
+#   T3_APP         T3 Code app bundle (default: /Applications/T3 Code (Beta).app)
+#   FLEET_DIR      where the source checkout lives (default: ~/.t3/frontend-src/fleet)
+set -eu
 
-For the standalone dashboard or an existing standalone installation, see
-https://github.com/Lxvi101/t3-fleet/tree/legacy
-HELP
-exit 1
+version=${FLEET_VERSION:-v1.0.0}
+repo=${FLEET_REPO:-https://github.com/Lxvi101/t3-fleet.git}
+dir=${FLEET_DIR:-"$HOME/.t3/frontend-src/fleet"}
+app=${T3_APP:-"/Applications/T3 Code (Beta).app"}
+target="$HOME/.t3/frontends/t3-fleet"
+settings="$HOME/.t3/userdata/desktop-settings.json"
+label=local.t3code.fleet-rebuild
+plist="$HOME/Library/LaunchAgents/$label.plist"
+updater=1
+action=install
+
+say() { printf '%s\n' "$*"; }
+if [ -t 1 ]; then bold='\033[1m' red='\033[31m' off='\033[0m'; else bold='' red='' off=''; fi
+step() { printf "${bold}==>${off} %s\n" "$*"; }
+fail() { printf "${red}Error:${off} %s\n" "$*" >&2; exit 1; }
+# Run quietly, but show the whole log if a step fails.
+quiet() {
+  log=$(mktemp)
+  if "$@" >"$log" 2>&1; then rm -f "$log"; else
+    cat "$log" >&2
+    rm -f "$log"
+    return 1
+  fi
+}
+
+for arg in "$@"; do
+  case "$arg" in
+    --no-updater) updater=0 ;;
+    --uninstall) action=uninstall ;;
+    -h | --help)
+      say "Fleet Canvas installer $version for T3 Code on macOS."
+      say "Install:   curl -fsSL https://github.com/Lxvi101/t3-fleet/releases/latest/download/install.sh | sh"
+      say "Options:   --no-updater, --uninstall (pass after 'sh -s --' when piping)"
+      say "Settings:  FLEET_VERSION, T3_APP, FLEET_DIR"
+      say "The old standalone dashboard lives on https://github.com/Lxvi101/t3-fleet/tree/legacy"
+      exit 0
+      ;;
+    *) fail "Unknown option $arg. Try --help." ;;
+  esac
+done
+
+[ "$(uname -s)" = Darwin ] || fail "Fleet Canvas needs T3 Code on macOS."
+case "$app" in /*) ;; *) fail "T3_APP must be an absolute path to the .app bundle." ;; esac
+export T3_APP="$app"
+
+active() {
+  [ "$(/usr/bin/plutil -extract customFrontend.directory raw -o - "$settings" 2>/dev/null || :)" = "$target" ]
+}
+
+if [ "$action" = uninstall ]; then
+  if active; then
+    fail "Fleet is still T3 Code's frontend. Choose View → Restore Bundled Frontend in T3 Code first, then run this again."
+  fi
+  if [ -f "$plist" ]; then
+    step "Removing the automatic updater"
+    launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || :
+    rm -f "$plist"
+  fi
+  # Only a folder Fleet built carries this marker. Never remove anything else.
+  if [ -f "$target/.t3-fleet-build" ]; then
+    step "Removing the built frontend"
+    rm -rf "$target"
+    rm -f "$HOME/.t3/frontends/.fleet-installed"
+  fi
+  say "Fleet Canvas is removed. Your canvas layout stays in T3 Code's local storage."
+  [ -d "$dir" ] && say "The source checkout is still at $dir. Delete it if you no longer need it."
+  exit 0
+fi
+
+step "Checking requirements"
+[ -f "$app/Contents/Resources/app.asar" ] ||
+  fail "T3 Code not found at $app. Install it, or set T3_APP to its .app path."
+git --version >/dev/null 2>&1 ||
+  fail "Git is required. Install Apple's Command Line Tools with: xcode-select --install"
+
+if [ -d "$dir/.git" ]; then
+  [ -z "$(git -C "$dir" status --porcelain)" ] ||
+    fail "$dir has local changes. Commit or stash them, then run the installer again."
+  if branch=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null); then
+    # A checkout on a branch (yours, or one following main) stays on it.
+    step "Updating $dir on branch $branch"
+    git -C "$dir" pull --quiet --ff-only
+  else
+    step "Updating Fleet to $version"
+    git -C "$dir" fetch --quiet --depth 1 origin "$version"
+    git -C "$dir" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+  fi
+elif [ -e "$dir" ]; then
+  fail "$dir exists but isn't a Fleet checkout. Move it away or set FLEET_DIR."
+else
+  step "Downloading Fleet $version"
+  mkdir -p "$(dirname "$dir")"
+  git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$version" "$repo" "$dir"
+fi
+
+step "Building Fleet into T3 Code's frontend folder"
+# Verifies the signed app, runs the tests and stages the build. The installed
+# app is only read, never modified.
+quiet "$dir/build.sh" ||
+  fail "The build failed (see above). Your current T3 Code frontend is unchanged."
+
+if [ "$updater" = 1 ]; then
+  step "Installing the updater, which rebuilds Fleet when T3 Code updates"
+  quiet "$dir/install-updater.sh" ||
+    fail "Fleet is built, but the updater couldn't be installed (see above)."
+fi
+
+say ""
+if active; then
+  say "Fleet Canvas $version is installed. T3 Code reloads it on its own."
+  say "If you still see the old version, press ⌘⇧R in T3 Code."
+else
+  [ -t 1 ] && printf '%s' "$target" | /usr/bin/pbcopy 2>/dev/null || :
+  say "Fleet Canvas $version is built. One step is left, in T3 Code:"
+  say ""
+  say "  1. Save any drafts, then choose View → Use Custom Frontend…"
+  say "  2. Press ⌘⇧G, paste this folder path and choose the folder:"
+  say "       $target"
+  say "  3. Review the prompt and choose Trust and Use. T3 Code reloads with Fleet."
+  say "     Only approve code you trust: the frontend gets T3 Code's desktop permissions."
+  say ""
+  say "Then open Fleet at the bottom of the sidebar."
+fi
+say ""
+say "Update: run the same command again."
+say "Remove: curl -fsSL https://github.com/Lxvi101/t3-fleet/releases/latest/download/install.sh | sh -s -- --uninstall"

@@ -1,0 +1,57 @@
+#!/bin/sh
+# Exercise install.sh end to end against the real signed app, with an isolated
+# home and a local copy of the repository. Uses --no-updater, so no launchd job,
+# clipboard or live T3 Code file is touched.
+set -eu
+cd "$(dirname "$0")/.."
+src=$PWD
+temp=$(mktemp -d)
+trap 'rm -rf "$temp"' EXIT
+export HOME="$temp/home"
+mkdir -p "$HOME/.t3/userdata"
+git clone --quiet --bare "$src" "$temp/remote.git"
+git -C "$temp/remote.git" tag v1.0.0 HEAD
+export FLEET_REPO="$temp/remote.git"
+target="$HOME/.t3/frontends/t3-fleet"
+settings="$HOME/.t3/userdata/desktop-settings.json"
+run() { sh "$src/install.sh" "$@" > "$temp/out" 2>&1 || { cat "$temp/out"; return 1; }; }
+# For steps that must fail: keep their (expected) error out of the log.
+refused() { if sh "$src/install.sh" "$@" > "$temp/out" 2>&1; then cat "$temp/out"; return 1; fi; }
+
+run --no-updater
+test -s "$target/index.html"
+grep -q "View → Use Custom Frontend" "$temp/out"
+test "$(git -C "$HOME/.t3/frontend-src/fleet" describe --tags)" = v1.0.0
+echo "Fresh install builds the tagged release and explains activation"
+
+printf '{"customFrontend":{"directory":"%s"}}\n' "$target" > "$settings"
+run --no-updater
+grep -q "reloads it on its own" "$temp/out"
+echo "Re-running updates in place and notices Fleet is already active"
+
+echo local >> "$HOME/.t3/frontend-src/fleet/README.md"
+refused --no-updater
+grep -q "has local changes" "$temp/out"
+git -C "$HOME/.t3/frontend-src/fleet" checkout --quiet README.md
+echo "Local changes are never overwritten"
+
+refused --uninstall
+grep -q "Restore Bundled Frontend" "$temp/out"
+test -s "$target/index.html"
+printf '{}\n' > "$settings"
+run --uninstall
+test ! -e "$target"
+test -d "$HOME/.t3/frontend-src/fleet"
+echo "Uninstall waits for the bundled frontend, then removes only Fleet's build"
+
+rm -rf "$HOME/.t3/frontend-src/fleet"
+git clone --quiet --branch main "$temp/remote.git" "$HOME/.t3/frontend-src/fleet"
+run --no-updater
+grep -q "on branch main" "$temp/out"
+test -s "$target/index.html"
+echo "A checkout that follows a branch stays on it"
+
+mkdir -p "$temp/other"
+FLEET_DIR="$temp/other" refused --no-updater
+grep -q "isn't a Fleet checkout" "$temp/out"
+echo "Refuses to install into an unrelated folder"

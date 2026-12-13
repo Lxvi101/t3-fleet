@@ -6,52 +6,44 @@ See which agents are running, which threads need attention and which machines ha
 
 ## Install on macOS
 
-The default branch now ships the **T3 Code custom frontend**. The [legacy standalone dashboard](https://github.com/Lxvi101/t3-fleet/tree/legacy) has its own installer and update instructions. Keep existing standalone installations in a separate directory.
-
-You need Git and a signed copy of **T3 Code (Beta)** with **View → Use Custom Frontend…**. Tested with version **0.1.16** on macOS. Remote hosts can run other operating systems. The build uses the app’s bundled runtime, so there is no separate Node, Bun, server or MCP setup.
-
-1. Clone the repository into a directory you can keep.
-
-   ```sh
-   git clone --single-branch https://github.com/Lxvi101/t3-fleet.git "$HOME/.t3/frontend-src/fleet"
-   cd "$HOME/.t3/frontend-src/fleet"
-   ```
-
-2. Review the source before running it. The default installation path is `/Applications/T3 Code (Beta).app`. For another location, first set `export T3_APP="/absolute/path/to/T3 Code (Beta).app"` in your shell.
-
-   ```sh
-   ./build.sh
-   ```
-
-3. Save drafts. In T3 Code choose **View → Use Custom Frontend…**. Press **⌘⇧G** in the folder picker, paste `~/.t3/frontends/t3-fleet` and select that folder. **Trust and Use** reloads the desktop and grants the frontend your T3 desktop permissions. Only approve code you trust.
-4. Open **Fleet** at the bottom of the sidebar. Optionally run `./install-updater.sh` from the checkout to rebuild automatically when the desktop app changes.
-
-The build verifies the signed app, runs tests, and copies the installed web client into a local build directory. It leaves the signed application intact. The repository contains Fleet’s customization code. Share the branch link, keeping the generated client and your T3 profile local.
-
-## Already using the custom-frontend branch?
-
-To follow future releases, switch your existing Fleet Canvas checkout to `main` once. These commands also work for the original single-branch clone. Commit any local edits first. The desktop stores your canvas separately.
+You need a signed copy of **T3 Code (Beta)** with **View → Use Custom Frontend…** and Git. Tested with T3 Code **0.1.16**. Remote hosts can run any operating system.
 
 ```sh
-cd "$HOME/.t3/frontend-src/fleet"
-git remote set-branches origin main
-git fetch origin
-git switch --track origin/main
+curl -fsSL https://github.com/Lxvi101/t3-fleet/releases/latest/download/install.sh | sh
 ```
+
+The installer downloads the release into `~/.t3/frontend-src/fleet` and builds Fleet into `~/.t3/frontends/t3-fleet`. The build checks T3 Code's signature and runs the tests, using the app's bundled runtime, so no Node, Bun, server or MCP setup is needed. The installed app is only read, never modified. The installer also adds a small updater that rebuilds Fleet when T3 Code updates. Skip it with `sh -s -- --no-updater`.
+
+One step stays manual, because T3 Code asks you to trust a custom frontend. Save any drafts, choose **View → Use Custom Frontend…**, press **⌘⇧G**, paste `~/.t3/frontends/t3-fleet` and choose **Trust and Use**. The frontend gets T3 Code's desktop permissions, so only approve code you trust. Then open **Fleet** at the bottom of the sidebar.
+
+For another app location, set `T3_APP="/path/to/T3 Code (Beta).app"` before `sh`. `FLEET_VERSION=main` follows the latest code instead of the latest release.
+
+<details>
+<summary>Install by hand to review the code first</summary>
+
+```sh
+git clone --branch v1.0.0 https://github.com/Lxvi101/t3-fleet.git "$HOME/.t3/frontend-src/fleet"
+cd "$HOME/.t3/frontend-src/fleet"
+./build.sh
+./install-updater.sh   # optional
+```
+
+Then select the folder in T3 Code as above.
+</details>
+
+The [legacy standalone dashboard](https://github.com/Lxvi101/t3-fleet/tree/legacy) has its own installer. Keep existing standalone installations in a separate directory.
 
 ## Update or remove
 
-The optional updater rebuilds from the current checkout when **T3 Code** changes. It never pulls code from GitHub. To update **Fleet**, review the changes and rebuild from the same directory.
+Run the install command again to update to the latest release. It keeps your canvas, refuses to overwrite local changes, and a checkout that follows a branch, like `main`, stays on it. If the old interface is still visible, press **⌘⇧R** in T3 Code.
+
+To remove Fleet, first choose **View → Restore Bundled Frontend** in T3 Code, then run:
 
 ```sh
-cd "$HOME/.t3/frontend-src/fleet"
-git fetch origin
-git diff HEAD..@{upstream}
-git pull --ff-only
-./build.sh
+curl -fsSL https://github.com/Lxvi101/t3-fleet/releases/latest/download/install.sh | sh -s -- --uninstall
 ```
 
-If the old interface is still visible, save drafts and reload the desktop with **⌘⇧R**. To switch back, choose **View → Restore Bundled Frontend**. The updater skips builds when Fleet is no longer selected. See [Automatic updates](#automatic-updates) for how to unload it.
+This removes the updater and the built frontend and leaves the source checkout for you to delete.
 
 ## Explore the graph
 
@@ -111,7 +103,7 @@ When the installation changes, the job verifies the signed application, runs the
 
 A failed check leaves the previous frontend in place. The job retries on the next trigger. See `~/Library/Logs/local.t3code.fleet-rebuild.log` for details. T3's internal state and router APIs can change, and the automated checks cannot detect every runtime incompatibility. If a release breaks Fleet, use **View → Restore Bundled Frontend** to recover. Review `bridge.cjs` and the sidebar selectors in `fleet.js` against the new release.
 
-Run `./install-updater.sh` to install or refresh the job on this Mac. If the app moves, export the new absolute `T3_APP` path and run the installer again. The launch job is per-user. To uninstall the updater while leaving the current frontend installed, run
+The installer sets up this job. If the app moves, run the installer again with the new absolute `T3_APP` path. The launch job is per-user. To uninstall the updater while leaving the current frontend installed, run
 
 ```sh
 launchctl bootout "gui/$(id -u)/local.t3code.fleet-rebuild"
@@ -122,7 +114,7 @@ rm "$HOME/Library/LaunchAgents/local.t3code.fleet-rebuild.plist"
 
 The graph uses visible, unarchived T3 thread summaries. For live tool activity and provider-native children it subscribes to detailed projections of up to 16 active threads at once, prioritizing those with subagents, plus sessions kept on the canvas. Closing the graph releases those subscriptions. Historical coverage depends on the thread families available in the client. The old Fleet service is unused.
 
-Run `./test/rebuild.sh` to test update detection, incompatible builds and recovery against the installed desktop client in a temporary home.
+Run `./test/rebuild.sh` to test update detection, incompatible builds and recovery against the installed desktop client in a temporary home. `./test/install.sh` runs the installer the same way: fresh install, update, local changes, a branch checkout and uninstall. Neither touches your live frontend, launchd or clipboard.
 
 The optional interaction test uses fixture data in an isolated Chromium window. With Playwright Core on the Node module path and Chromium installed, run `node test/interaction.cjs`. Set `CHROMIUM` to an alternate executable if needed. No browser dependency is required to build or use Fleet.
 
