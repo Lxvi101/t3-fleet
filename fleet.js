@@ -539,6 +539,13 @@ export function install(api) {
   function locations() {
     return state.projects ? state.grouped : state.positions;
   }
+  // Remember a card's spot in the current view. In project view the spot is
+  // relative to its frame, so record which frame it belongs to.
+  function keep(card) {
+    locations()[card.id] = state.projects
+      ? { ...geometry(card, origin(card)), frame: card.frame ?? null }
+      : geometry(card, origin(card));
+  }
   function origin(n) {
     return surface.frames.find((f) => f.id === n.frame)?.origin;
   }
@@ -1793,7 +1800,7 @@ export function install(api) {
                   );
               } else {
                 state.pins[card.id] = true;
-                locations()[card.id] = geometry(card, origin(card));
+                keep(card);
               }
               save();
               render();
@@ -2298,7 +2305,7 @@ export function install(api) {
         t.last = { x: b.x, y: b.y };
       } else {
         state.pins[b.id] = true;
-        locations()[b.id] = geometry(b, origin(b));
+        keep(b);
         if (state.projects && b.frame) state.frames[b.frame] = origin(b);
       }
       save();

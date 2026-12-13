@@ -243,7 +243,11 @@ function arrangeProjects(graph, state, allNodes, query) {
     const manual = !f.loose && state.frames[f.id];
     const origin = f.loose ? { x: 0, y: 0 } : manual ? { ...manual } : { x: f.x, y: f.y };
     for (const n of f.members) {
-      const saved = state.grouped[n.id];
+      // A saved spot only counts in the frame it was saved in. Spots saved in
+      // another frame (or before frames were recorded) would place the card
+      // far from its project, so the card falls back to its automatic spot.
+      const spot = state.grouped[n.id],
+        saved = spot && spot.frame === (f.loose ? null : f.id) ? spot : null;
       if (saved) {
         Object.assign(n, {
           x: origin.x + saved.x,
@@ -274,13 +278,12 @@ function arrangeProjects(graph, state, allNodes, query) {
     }
     Object.assign(rect, { x: origin.x, y: origin.y });
     if (f.members.length) {
+      // A frame always fits snugly around its cards, never leaving empty space.
       const a = bounds(f.members);
-      const right = Math.max(rect.x + rect.w, a.left + a.width + FRAME_PAD),
-        bottom = Math.max(rect.y + rect.h, a.top + a.height + FRAME_PAD);
-      rect.x = Math.min(rect.x, a.left - FRAME_PAD);
-      rect.y = Math.min(rect.y, a.top - FRAME_HEAD);
-      rect.w = right - rect.x;
-      rect.h = bottom - rect.y;
+      rect.x = a.left - FRAME_PAD;
+      rect.y = a.top - FRAME_HEAD;
+      rect.w = Math.max(348, a.width + 2 * FRAME_PAD);
+      rect.h = a.height + FRAME_HEAD + FRAME_PAD;
     }
     if (!manual) {
       // A frame that grew pushes later automatic frames down, never sideways.

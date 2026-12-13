@@ -290,3 +290,27 @@ test("scratch threads sit loose under their machine, without a frame", () => {
   );
   assert.equal(v.paths.length, 2, "one wire to the frame, one to the loose card");
 });
+
+test("project frames hug their cards and ignore spots saved in another frame", () => {
+  const s = newBoard();
+  s.projects = true;
+  const id = key("a", "1");
+  const nodes = new Map([[id, { id, env: "a", projectKey: key("a", "web"), project: "Web", title: "1", state: "Running" }]]);
+  const view = () => arrange(filterGraph({ hosts: [{ id: "a" }], nodes }, "live", ""), s, nodes);
+  const auto = view(),
+    autoCard = auto.cards[0];
+  // A spot without a frame record (or from another frame) is ignored.
+  s.grouped[id] = { x: 22, y: 600, w: 304, h: 184 };
+  assert.deepEqual([view().cards[0].x, view().cards[0].y], [autoCard.x, autoCard.y]);
+  s.grouped[id] = { x: 22, y: 600, w: 304, h: 184, frame: key("a", "other") };
+  assert.equal(view().cards[0].y, autoCard.y);
+  // A spot saved in this frame is used, and the frame moves with the card
+  // instead of stretching to leave empty space above it.
+  s.grouped[id] = { x: 22, y: 600, w: 304, h: 184, frame: key("a", "web") };
+  const v = view(),
+    card = v.cards[0],
+    frame = v.frames[0];
+  assert.ok(card.y > autoCard.y + 400);
+  assert.equal(frame.y, card.y - 64);
+  assert.equal(frame.h, card.h + 64 + 22);
+});
