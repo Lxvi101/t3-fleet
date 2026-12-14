@@ -707,6 +707,7 @@ export function install(api) {
   }
 
   let previousHosts = "",
+    fresh = [],
     arranged = null,
     notified = new Set(),
     reflowRequest = 0;
@@ -1058,9 +1059,12 @@ export function install(api) {
       );
       const attention = $(".attention");
       if (!pending.length) attention.hidden = true;
+      fresh = [...filtered.visible.values()]
+        .filter((n) => n.unread && cardIndex.has(n.id))
+        .map((n) => n.id);
       update(
         $(".summary"),
-        `${svg("spark")}<span>${working} running</span>${pending.length ? `<button data-action="attention" aria-expanded="${!attention.hidden}">${pending.length} need${pending.length === 1 ? "s" : ""} input ${svg("expand")}</button>` : ""}<small>${online.size} of ${graph.hosts.length} online</small>`,
+        `${svg("spark")}<span>${working} running</span>${fresh.length ? `<button class="news" data-action="news" title="Show new threads"><i></i>${fresh.length} new</button>` : ""}${pending.length ? `<button data-action="attention" aria-expanded="${!attention.hidden}">${pending.length} need${pending.length === 1 ? "s" : ""} input ${svg("expand")}</button>` : ""}<small>${online.size} of ${graph.hosts.length} online</small>`,
       );
       update(
         $(".requests"),
@@ -3094,6 +3098,76 @@ export function install(api) {
     auto = false;
     glideRequest = requestAnimationFrame(step);
   }
+  // Move and zoom the view together, easing out.
+  function flyTo(tx, ty, tz, duration = 640) {
+    cancelAnimationFrame(glideRequest);
+    const fx = x,
+      fy = y,
+      fz = z,
+      t0 = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - t0) / duration),
+        k = reduced() ? 1 : 1 - Math.pow(1 - t, 4);
+      // Interpolate zoom in log space so the motion feels even.
+      z = fz * Math.pow(tz / fz, k);
+      x = fx + (tx - fx) * k;
+      y = fy + (ty - fy) * k;
+      transform();
+      paintNow();
+      if (t < 1) glideRequest = requestAnimationFrame(step);
+      else remember();
+    };
+    auto = false;
+    glideRequest = requestAnimationFrame(step);
+  }
+  // Bring every thread with news into view, then ping each one with a
+  // shockwave so it's easy to spot.
+  function showNews() {
+    const boxes = fresh.map((id) => [id, boxOf(id)]).filter(([, b]) => b);
+    if (!boxes.length) return;
+    const left = Math.min(...boxes.map(([, b]) => b.x)),
+      top = Math.min(...boxes.map(([, b]) => b.y)),
+      right = Math.max(...boxes.map(([, b]) => b.x + b.w)),
+      bottom = Math.max(...boxes.map(([, b]) => b.y + b.h));
+    const w = dialog.clientWidth,
+      h = dialog.clientHeight,
+      // Room for the header above and the toolbar below.
+      padX = 120,
+      padTop = 110,
+      padBottom = 120;
+    const tz = Math.max(
+      0.12,
+      Math.min(
+        1,
+        (w - padX * 2) / (right - left),
+        (h - padTop - padBottom) / (bottom - top),
+      ),
+    );
+    const tx = padX + (w - padX * 2 - (right - left) * tz) / 2 - left * tz,
+      ty =
+        padTop + (h - padTop - padBottom - (bottom - top) * tz) / 2 - top * tz;
+    const moved =
+      Math.abs(tx - x) > 4 || Math.abs(ty - y) > 4 || Math.abs(tz - z) > 0.01;
+    if (moved) flyTo(tx, ty, tz);
+    const delay = moved && !reduced() ? 460 : 0;
+    boxes.forEach(([id, b], i) =>
+      setTimeout(() => ping(id, b), delay + i * 90),
+    );
+  }
+  function ping(id, b) {
+    const el = showCard(id, 2600);
+    flash(el);
+    if (reduced()) return;
+    const wave = document.createElement("div");
+    wave.className = "radar";
+    if ((el?.dataset.state || cardIndex.get(id)?.state) === "Failed")
+      wave.dataset.state = "Failed";
+    wave.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
+    wave.innerHTML = "<b></b><i></i><i></i><i></i>";
+    // Under the cards, above project frames: the card stays readable.
+    sketch.after(wave);
+    setTimeout(() => wave.remove(), 1800);
+  }
   function reveal(b) {
     const shift = (start, length, min, max) =>
       Math.max(min - start, Math.min(0, max - start - length));
@@ -3740,6 +3814,7 @@ export function install(api) {
     $(".report").scrollTop = 0;
   }
   const actions = {
+    news: () => showNews(),
     attention: () => {
       $(".attention").hidden = !$(".attention").hidden;
       render();

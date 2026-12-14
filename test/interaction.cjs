@@ -900,6 +900,21 @@ window.rows=rows;
     const news = page.locator(".node", { hasText: "Fresh news" });
     await news.locator(".notice").waitFor();
     assert.equal(await news.getAttribute("data-state"), "Done");
+    // The summary counts threads with news; clicking it flies there and pings them.
+    const newsButton = page.locator('.summary [data-action="news"]');
+    await page.waitForFunction(() => /\b2 new\b/.test(document.querySelector(".summary .news")?.textContent || ""));
+    await newsButton.click();
+    await page.locator(".board .radar").first().waitFor({ state: "attached" });
+    assert.ok(await page.locator(".board .radar").count() >= 2, "each new thread gets a ping");
+    await page.waitForTimeout(560);
+    for (const title of ["Fresh news", "More news"]) {
+      const r = await page.locator(".node", { hasText: title }).boundingBox();
+      const vp = page.viewportSize();
+      assert.ok(r && r.x >= 0 && r.y >= 0 && r.x + r.width <= vp.width && r.y + r.height <= vp.height, `${title} is in view`);
+    }
+    await snap("news-radar");
+    await page.locator(".board .radar").first().waitFor({ state: "detached", timeout: 4000 });
+    await page.getByLabel("Fit graph (F)").click();
     await snap("notice");
     await news.locator("strong").evaluate((e) => e.click()); // may sit under the footer
     await page.waitForFunction(() => window.destination?.threadId === "news");

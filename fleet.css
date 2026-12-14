@@ -3110,3 +3110,109 @@
   user-select: text;
   cursor: auto;
 }
+
+/* "N new" in the summary: jumps to threads with news and pings them. */
+#t3-fleet .summary button.news {
+  color: #7fe0a8;
+  background: #6fd39c1c;
+  gap: 6px;
+}
+#t3-fleet .summary button.news:hover {
+  background: #6fd39c33;
+}
+#t3-fleet .summary button.news i {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6fd39c;
+  box-shadow: 0 0 8px #6fd39c;
+}
+#t3-fleet .summary button.news i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid #6fd39c;
+  animation: fleet-news-dot 1.8s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+}
+@keyframes fleet-news-dot {
+  from {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(3);
+    opacity: 0;
+  }
+}
+/* Shockwave ping around a card: a bright burst, then three waves in the
+   card's own shape rolling outward from its edge. */
+#t3-fleet .radar {
+  --news: #6fd39c;
+  position: absolute;
+  pointer-events: none;
+}
+#t3-fleet .radar[data-state="Failed"] {
+  --news: #ff8284;
+}
+#t3-fleet .radar i,
+#t3-fleet .radar b {
+  position: absolute;
+  inset: 0;
+  border-radius: 18px;
+}
+#t3-fleet .radar i {
+  /* Undo the global status-dot style for <i>. */
+  width: auto;
+  height: auto;
+  background: none;
+  border: 3px solid var(--news);
+  box-shadow:
+    0 0 18px color-mix(in srgb, var(--news) 55%, transparent),
+    inset 0 0 18px color-mix(in srgb, var(--news) 30%, transparent);
+  opacity: 0;
+  animation: fleet-shockwave 1.2s cubic-bezier(0.1, 0.7, 0.25, 1) forwards;
+}
+#t3-fleet .radar i:nth-of-type(2) {
+  animation-delay: 0.22s;
+}
+#t3-fleet .radar i:nth-of-type(3) {
+  animation-delay: 0.44s;
+}
+#t3-fleet .radar b {
+  background: color-mix(in srgb, var(--news) 30%, transparent);
+  filter: blur(18px);
+  opacity: 0;
+  animation: fleet-shock-burst 0.9s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+@keyframes fleet-shockwave {
+  0% {
+    inset: 0;
+    border-radius: 18px;
+    border-width: 4px;
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  100% {
+    inset: -110px;
+    border-radius: 120px;
+    border-width: 1px;
+    opacity: 0;
+  }
+}
+@keyframes fleet-shock-burst {
+  0% {
+    inset: 0;
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    inset: -60px;
+    opacity: 0;
+  }
+}
