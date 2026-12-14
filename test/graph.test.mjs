@@ -225,3 +225,18 @@ test("Live shows only what is running or waiting on you; Home keeps open threads
   // A card Fleet holds on screen (an open quick view) still shows.
   assert.deepEqual(ids(filterGraph(d, "live", "", now, "", new Set([key("A", "open")]))), ["ask", "open", "run"]);
 });
+test("a settled parent stays off the board; subagents still bring theirs", () => {
+  const at = (m) => new Date(now - m * 60000).toISOString();
+  const done = { s: "ready", lastVisitedAt: at(1), latestRun: { status: "completed", completedAt: at(5) } };
+  const d = load([
+    { id: "settled", ...done, settledAt: at(2) },
+    { id: "child", ...done, lineage: { parentThreadId: "settled" } },
+    { id: "owner", ...done, settledAt: at(2) },
+    { id: "sub", lineage: { parentThreadId: "owner", relationshipToParent: "subagent" } },
+  ]);
+  const ids = (g) => [...g.visible.keys()].map((k) => JSON.parse(k)[1]).sort();
+  assert.deepEqual(ids(filterGraph(d, "home", "", now)), ["child", "owner", "sub"]);
+  assert.equal(filterGraph(d, "home", "", now).visible.get(key("A", "owner")).context, true);
+  // Pinned, the settled parent shows and the child hangs off it again.
+  assert.deepEqual(ids(filterGraph(d, "home", "", now, "", new Set([key("A", "settled")]))), ["child", "owner", "settled", "sub"]);
+});

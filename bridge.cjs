@@ -190,9 +190,29 @@ module.exports = function attach(directory, revision, html, fleetVersion = "") {
   const dom = match(chat, /\(0,([\w$]+)\.createPortal\)/);
   const component = match(route.code, /export\{([\w$]+) as component\}/);
   const inline = `/inlineChat-${revision}.js`;
+  // T3's visit tracker marks a thread read while its chat is on screen. In a
+  // Fleet card it only runs while someone uses the chat. Without it the card
+  // still works; it just reads updates as they arrive, as before.
+  const tracker = chat.match(
+    /function ([\w$]+)\(e\)\{return [\w$]+\([\w$]+\([\w$]+\(\)\)\(e\.threadRef\)\),[\w$]+\(e\.threadRef\),null\}/,
+  )?.[1];
+  const trackerCall = tracker
+    ? new RegExp("\\(0,([\\w$]+)\\.jsx\\)\\(" + escaped(tracker) + ",\\{threadRef:", "g")
+    : null;
+  const quietVisits = !!tracker && chat.search(trackerCall) >= 0;
+  if (!quietVisits)
+    console.warn("Fleet: T3's visit tracker changed; chat cards mark threads read as soon as they show");
+  else {
+    const file = path.join(assets, chatFile);
+    fs.writeFileSync(
+      file,
+      fs.readFileSync(file, "utf8").replace(trackerCall, "(0,$1.jsx)(fleetVisit,{threadRef:"),
+    );
+  }
   fs.appendFileSync(path.join(assets, chatFile), `
-import { withChats as fleetWithChats } from "${inline}";
+import { withChats as fleetWithChats, visitTracker as fleetVisitTracker } from "${inline}";
 export const fleetRoute = route => fleetWithChats(${react}, ${dom}.createPortal, ${view}, ${background}, ${panel}, route);
+${quietVisits ? `const fleetVisit = fleetVisitTracker(${react}, ${tracker});` : ""}
 `);
   // T3 reserves room under the messages for its floating composer from the
   // composer's on-screen height. On the zoomed board that is scaled, so below
@@ -317,9 +337,9 @@ export const fleetRoute = route => fleetWithChats(${react}, ${dom}.createPortal,
     }
   } catch {}
   const link = `
-;import { mountChat as fleetMountChat } from "${inline}";
+;import { mountChat as fleetMountChat, engageChat as fleetEngageChat } from "${inline}";
 Promise.all([import("/board-${revision}.js"), import("./${chunk}"), import("./${server.file}")${draftImport}]).then(([ui, deps, server, draft]) =>
-  ui.install({ mountChat: fleetMountChat, store: ${store}, machines: ${machines}, threads: ${threads}, projects: ${projects},
+  ui.install({ mountChat: fleetMountChat, engageChat: fleetEngageChat, store: ${store}, machines: ${machines}, threads: ${threads}, projects: ${projects},
     aggregateUsage: rows => deps.${aggregate}(rows, ${version}),
     previews: ${previews}, runtimeId: ${runtimeId},
     loadBrowser: () => import("./${browser.file}").then(m => ({access:m.${browserAccess}, painter:m.${painter}, connect:m.${connect}})),

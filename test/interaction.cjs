@@ -28,10 +28,13 @@ const aggregateUsage=rows=>{
 window.calls=[];window.shellCloses=()=>calls.filter(([op,a])=>op==="close"&&!a.input.terminalId.startsWith("fleet-probe")).length;window.attached=[];window.probe={value:{output:{chunks:[],nextOffset:0}}};window.updateOut={value:{output:{chunks:[],nextOffset:0}}};window.sessionCount=0;window.forwards=[];window.desktopBridge={preview:{sharesLoopback:async e=>e==='A',listPortForwards:async()=>[],forwardPort:async(e,p)=>{window.forwards.push([e,p]);return {environmentId:e,remotePort:p,localPort:p+1000}}}};
 const shellAtom={_tag:"Success",value:{status:"running",output:{chunks:[{startOffset:0,data:"fleet$ "}],nextOffset:7}}};
 install({
+  engageChat:(el,on)=>(window.engaged||=[]).push(on),
   mountChat:(el,ref)=>{
     window.chatRef=ref;
-    el.innerHTML='<p>Message</p><button>Quote</button><textarea></textarea>';
+    el.innerHTML='<p>Message</p><button>Quote</button><button class="swap">Show more</button><textarea></textarea>';
     el.querySelector("button").onclick=()=>el.querySelector("textarea").value="Quoted ";
+    // Like React: the container handles the click and replaces the button.
+    el.addEventListener("click",(e)=>{if(e.target.matches?.(".swap")){const b=document.createElement("button");b.className="swap";b.textContent="Show less";e.target.replaceWith(b)}});
     return ()=>window.chatRef=null;
   },
   terminal:{attach:({environmentId,input})=>{attached.push({environmentId,...input});return shellAtom},write:"write",resize:"resize",close:"close",open:"open",observe:({input})=>input.terminalId.startsWith("fleet-probe")?window.probe:input.terminalId.startsWith("fleet-update")?window.updateOut:({})},
@@ -594,6 +597,19 @@ window.rows=rows;
       await page.mouse.move(x + dx, y + dy, { steps: 10 });
       await page.mouse.up();
     };
+    // A click that wobbles a few pixels on a trackpad still opens the card
+    // and pins nothing.
+    {
+      const t = await root.locator("strong").boundingBox();
+      await page.mouse.move(t.x + 20, t.y + t.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(t.x + 26, t.y + t.height / 2 + 4, { steps: 3 });
+      await page.mouse.up();
+      await page.locator(".peek-frame").waitFor();
+      assert.equal(await page.evaluate(() => !!JSON.parse(localStorage.getItem("fleet.canvas.v1") || "{}").pins?.[window.destination && JSON.stringify([window.destination.environmentId, window.destination.threadId])]), false, "not pinned");
+      await page.keyboard.press("Escape");
+      await page.locator(".peek-frame").waitFor({ state: "hidden" });
+    }
     // Wires follow a card while it is dragged, and release changes nothing
     // further: what the drag shows is where everything lands.
     const wires = () =>
@@ -641,6 +657,15 @@ window.rows=rows;
     await chat.waitFor();
     assert.deepEqual(await page.evaluate(() => window.chatRef), { environmentId: "A", threadId: "0" });
     assert.equal(await chat.locator("p").isVisible(), true);
+    // Showing the chat reads nothing. Scrolling in it counts as using it,
+    // and a few seconds after the last input it stops counting.
+    assert.deepEqual(await page.evaluate(() => window.engaged || []), [], "not read just for showing");
+    const chatBox = await chat.boundingBox();
+    await page.mouse.move(chatBox.x + chatBox.width / 2, chatBox.y + 20);
+    await page.mouse.wheel(0, 40);
+    await page.waitForFunction(() => window.engaged?.at(-1) === true);
+    await page.mouse.move(5, 5);
+    await page.waitForFunction(() => window.engaged?.at(-1) === false, null, { timeout: 8000 });
     assert.equal(await root.locator(":scope > p").isVisible(), false);
     // T3's own layers (here a z-index 50 composer) stay under the board.
     await page.evaluate(() => (document.querySelector("[data-slot=sidebar-inset]").style.zIndex = "50"));
@@ -653,6 +678,13 @@ window.rows=rows;
       return !!top?.closest("#t3-fleet");
     }), true);
     await chat.getByText("Quote").click();
+    // A chat button that T3 replaces while handling the click is still the
+    // chat's: no panel opens and the board keeps working.
+    await chat.getByText("Show more").click();
+    await chat.getByText("Show less").waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator(".tile.pop").count(), 0, "no panel opened");
+    assert.equal(await page.locator(".empty").isVisible(), false);
     const composer = chat.locator("textarea");
     await composer.focus();
     await page.keyboard.type("f");

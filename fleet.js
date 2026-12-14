@@ -142,9 +142,17 @@ const panelSize = {
 };
 const hasNote = (t) => !!(t?.text?.trim() || t?.tasks?.length || t?.photos?.length);
 
+// Whether an event started inside an inline chat. T3 can replace the element
+// it handled before the event reaches Fleet, and a detached element no longer
+// knows its ancestors, so ask the path the event was dispatched along.
+const fromChat = (e) =>
+  e.composedPath().some((n) => n.classList?.contains("fleet-chat"));
+
 // The smallest card that shows T3's chat at a readable size.
 const CHAT_W = 480,
-  CHAT_H = 440;
+  CHAT_H = 440,
+  // How long a chat card counts as in use after the last input.
+  CHAT_IDLE_MS = 5000;
 
 export function install(api) {
   if (document.querySelector("dialog[data-fleet-graph]")) return;
@@ -1288,6 +1296,7 @@ export function install(api) {
     }
   }
   function openPanel(type, card) {
+    if (!panelSize[type]) return;
     const pinned = pinnedFor(type, card.id);
     if (pinned) {
       // Already on the canvas. Bring it into view instead of duplicating it.
@@ -2622,7 +2631,7 @@ export function install(api) {
     return items;
   }
   dialog.addEventListener("contextmenu", (e) => {
-    if (e.target.closest(".fleet-chat")) return;
+    if (fromChat(e)) return;
     // Text fields and panel content keep their own menu.
     if (
       e.target.closest(
@@ -3357,18 +3366,34 @@ export function install(api) {
     chat.className = "fleet-chat";
     chat.dataset.sideChatPane = n.ref.threadId;
     chat.title = "";
-    const read = () => {
+    // The thread counts as read only while someone uses the chat: pointer,
+    // scroll, keys or focus inside it. Updates that land while nobody does
+    // stay unread. Using it lasts while focus is inside, or a few seconds
+    // after the last input.
+    let idle = 0;
+    const settle = () => {
+      clearTimeout(idle);
+      idle = setTimeout(() => {
+        if (chat.contains(document.activeElement)) return settle();
+        api.engageChat?.(chat, false);
+      }, CHAT_IDLE_MS);
+    };
+    const use = () => {
+      api.engageChat?.(chat, true);
+      settle();
       if (!el.box.unread) return;
       markRead(el.box);
       queue();
     };
-    chat.addEventListener("pointerdown", read);
-    chat.addEventListener("focusin", read);
+    for (const type of ["pointerdown", "wheel", "keydown", "focusin"])
+      chat.addEventListener(type, use, { passive: true });
+    chat.addEventListener("focusout", settle);
     el.append(chat);
     const unmount = api.mountChat(chat, n.ref);
     chatCount++;
     queueMicrotask(syncChatLayer);
     el.stopChat = () => {
+      clearTimeout(idle);
       unmount();
       chat.remove();
       el.stopChat = null;
@@ -3403,7 +3428,7 @@ export function install(api) {
       if (!n.native && api.mountChat)
         el.querySelector(".resize").title = "Resize · Enlarge to chat in the grid";
       el.onclick = (e) => {
-        if (moved || e.target.closest(".fleet-chat")) return;
+        if (moved || fromChat(e)) return;
         const b = e.target.closest("button"),
           card = el.box;
         if (b) {
@@ -3795,7 +3820,7 @@ export function install(api) {
     },
   };
   dialog.addEventListener("click", (e) => {
-    if (e.target.closest(".fleet-chat")) return;
+    if (fromChat(e)) return;
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.mode) {
@@ -3846,7 +3871,7 @@ export function install(api) {
       quickSession();
       return;
     }
-    if (e.target.closest(".fleet-chat")) return;
+    if (fromChat(e)) return;
     e.stopPropagation();
     if (!menu.hidden) {
       menuKeys(e);
@@ -3923,7 +3948,7 @@ export function install(api) {
       if (e.target.closest(".ctx,.chip-preview")) return;
       closeMenu();
       if (e.target.closest(".pop,.pop-scrim")) return;
-      if (e.target.closest(".body,.usage,.fleet-chat") && !e.ctrlKey && !e.metaKey) return;
+      if ((e.target.closest(".body,.usage") || fromChat(e)) && !e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
       scrolling();
       if (
@@ -3952,7 +3977,7 @@ export function install(api) {
     { passive: false },
   );
   dialog.onpointerdown = (e) => {
-    if (e.target.closest(".fleet-chat")) return;
+    if (fromChat(e)) return;
     if (!e.target.closest(".ctx")) closeMenu();
     moved = false;
     if (
@@ -4165,7 +4190,10 @@ export function install(api) {
     if (!drag || drag.id !== e.pointerId) return;
     const dx = e.clientX - drag.x,
       dy = e.clientY - drag.y;
-    if (!moved && Math.hypot(dx, dy) < 5) return;
+    // A click on a trackpad can wobble a few pixels. Objects need a clear
+    // pull before they move, or the click would pin a card instead of
+    // opening it. The canvas itself pans sooner.
+    if (!moved && Math.hypot(dx, dy) < (drag.el ? 10 : 5)) return;
     if (!moved) dialog.setPointerCapture(e.pointerId);
     moved = true;
     auto = false;

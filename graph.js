@@ -263,8 +263,19 @@ export function filterGraph(
     )
       continue;
     matches.add(n.id);
-    for (let p = n; p && !keep.has(p.id); p = nodes.get(p.parent))
+    // Ancestors come along as context, so a thread shows where it came
+    // from. A settled parent of a thread T3 lists on its own stays off the
+    // board, as in T3's sidebar: the child then hangs off its machine.
+    // Subagents, side chats and workflow steps keep their parent.
+    for (
+      let child = n, p = n;
+      p && !keep.has(p.id);
+      child = p, p = nodes.get(p.parent)
+    ) {
+      if (p !== n && child.listed && !p.open && !live(p.state) && !pins.has(p.id))
+        break;
       keep.add(p.id);
+    }
   }
   const visible = new Map(
     [...keep].map((id) => [
