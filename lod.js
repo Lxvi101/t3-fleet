@@ -186,12 +186,15 @@ export function drawWires(ctx, paths, view) {
   ctx.setLineDash([]);
 }
 
-// Card colours, as in fleet.css.
+// Card colours, as in fleet.css. A question or approval is blue.
+const asks = (s) => s === "Approval" || s === "Input";
 const stateColor = (s) =>
   fg(
   s === "Running"
     ? "#ff9974"
-    : ["Approval", "Input", "Limited", "Waiting"].includes(s)
+    : asks(s)
+      ? "#8fb8ff"
+      : ["Limited", "Waiting"].includes(s)
       ? "#f4ce79"
       : s === "Failed"
         ? "#ff8284"
@@ -203,7 +206,9 @@ const edgeColor = (s) =>
   bg(
   s === "Running"
     ? "#ff915549"
-    : ["Approval", "Input", "Limited", "Waiting"].includes(s)
+    : asks(s)
+      ? "#8fb8ffa0"
+      : ["Limited", "Waiting"].includes(s)
       ? "#ffd35b60"
       : s === "Failed"
         ? "#f5757560"
@@ -299,7 +304,8 @@ function drawCard(ctx, n, look, z, overview) {
   ctx.globalAlpha = look.context ? 0.76 : 1;
   ctx.beginPath();
   ctx.roundRect(x + 0.5, y + 0.5, w - 1, h - 1, 16);
-  ctx.fillStyle = bg("#212221");
+  // Tinted blue even as a far-out block, so a waiting question stands out.
+  ctx.fillStyle = bg(asks(look.state) ? "#1f2736" : "#212221");
   ctx.fill();
   // Below a few pixels a card is a coloured block: borders and text would
   // be sub-pixel noise.

@@ -74,13 +74,8 @@ module.exports = function attach(directory, revision, html, fleetVersion = "") {
   );
   const config = match(js, /\.get\(([\w$]+)\.configValueAtom\(/);
   // Bind the same reactive, file-inclusive status query used by T3's changes panel.
-  const chat = fs.readFileSync(
-    path.join(
-      assets,
-      files.find((f) => /^ChatView-[\w-]+\.js$/.test(f)),
-    ),
-    "utf8",
-  );
+  const chatFile = files.find((f) => /^ChatView-[\w-]+\.js$/.test(f));
+  const chat = fs.readFileSync(path.join(assets, chatFile), "utf8");
   const vcs = match(
     chat,
     /([\w$]+)\.status\(\{environmentId:[\w$]+,input:\{cwd:[\w$]+,omitWorkingTreeFiles:!1/,
@@ -183,6 +178,42 @@ module.exports = function attach(directory, revision, html, fleetVersion = "") {
     match(source, new RegExp("[,{]([\\w$]+) as " + escaped(local) + "[,}]"));
   const exportName = (source, local) =>
     match(source, new RegExp("[,{]" + escaped(local) + " as ([\\w$]+)[,}]"));
+  // Use the same ChatView and contexts as T3's embedded side thread.
+  // Keep the original route mounted, including when Fleet has no cards.
+  const route = readChunk("_chat");
+  const side = chat.match(
+    /\(([\w$]+),\{value:!0,children:\(0,[\w$]+\.jsx\)\(([\w$]+),\{value:null,children:\(0,[\w$]+\.jsx\)\(([\w$]+),\{environmentId:[\w$]+\.environmentId,threadId:[\w$]+,routeKind:`server`,embedded:/,
+  );
+  if (!side) throw Error("T3 embedded chat bindings changed");
+  const [, background, panel, view] = side;
+  const react = match(chat, /\(0,([\w$]+)\.useRef\)/);
+  const dom = match(chat, /\(0,([\w$]+)\.createPortal\)/);
+  const component = match(route.code, /export\{([\w$]+) as component\}/);
+  const inline = `/inlineChat-${revision}.js`;
+  fs.appendFileSync(path.join(assets, chatFile), `
+import { withChats as fleetWithChats } from "${inline}";
+export const fleetRoute = route => fleetWithChats(${react}, ${dom}.createPortal, ${view}, ${background}, ${panel}, route);
+`);
+  // T3 reserves room under the messages for its floating composer from the
+  // composer's on-screen height. On the zoomed board that is scaled, so below
+  // 100% the last message (often "Thinking") ends up under the composer. Use
+  // its layout height, which ignores the zoom. Main T3 is unscaled and
+  // unchanged.
+  const composer = chat.match(
+    /([\w$]+)\?\.querySelector\(`\[data-chat-composer-stack="true"\]`\)/,
+  )?.[1];
+  if (composer) {
+    const file = path.join(assets, chatFile);
+    const code = fs.readFileSync(file, "utf8");
+    const measured = composer + ".getBoundingClientRect().height";
+    if (code.includes(measured))
+      fs.writeFileSync(file, code.replaceAll(measured, composer + ".offsetHeight"));
+    else console.warn("Fleet: T3's composer measurement changed; inline chat may hide its last line when zoomed out");
+  } else console.warn("Fleet: T3's composer stack changed; inline chat may hide its last line when zoomed out");
+  fs.writeFileSync(path.join(assets, route.file), route.code.replace(
+    `export{${component} as component}`,
+    `import { fleetRoute } from "./${chatFile}";export const component = fleetRoute(${component})`,
+  ));
   const usage = readChunk("_chat.usage").code;
   const call =
     /\.buckets\.filter\([\w$]+\)\}\}\]\);return ([\w$]+)\([\w$]+,(\d+)\)/;
@@ -286,8 +317,9 @@ module.exports = function attach(directory, revision, html, fleetVersion = "") {
     }
   } catch {}
   const link = `
-;Promise.all([import("/board-${revision}.js"), import("./${chunk}"), import("./${server.file}")${draftImport}]).then(([ui, deps, server, draft]) =>
-  ui.install({ store: ${store}, machines: ${machines}, threads: ${threads}, projects: ${projects},
+;import { mountChat as fleetMountChat } from "${inline}";
+Promise.all([import("/board-${revision}.js"), import("./${chunk}"), import("./${server.file}")${draftImport}]).then(([ui, deps, server, draft]) =>
+  ui.install({ mountChat: fleetMountChat, store: ${store}, machines: ${machines}, threads: ${threads}, projects: ${projects},
     aggregateUsage: rows => deps.${aggregate}(rows, ${version}),
     previews: ${previews}, runtimeId: ${runtimeId},
     loadBrowser: () => import("./${browser.file}").then(m => ({access:m.${browserAccess}, painter:m.${painter}, connect:m.${connect}})),
@@ -310,5 +342,23 @@ module.exports = function attach(directory, revision, html, fleetVersion = "") {
   fs.renameSync(file, path.join(assets, revised(main)));
   // Keep the original URL as a re-export for lazy chunks so there's exactly one router.
   fs.writeFileSync(file, 'export * from "./' + revised(main) + '";\n');
-  return { entry, revisedEntry: revised(entry), revisedMain: revised(main) };
+  // T3's scheme keeps V8 code cache by URL and only checks source length. A
+  // file under T3's own name whose content changes between builds, like the
+  // re-export above (the revision is always the same length), can run the
+  // previous build's code. Its imports then load an old main next to the new
+  // one: two apps with separate React contexts ("useAuth can only be used
+  // within <ClerkProvider />"). The import map sends every chunk straight to
+  // this build's copies. The originals stay as a fallback.
+  const imports = { ["/assets/" + main]: "/assets/" + revised(main) };
+  for (const name of [chatFile, route.file, device.file]) {
+    fs.copyFileSync(path.join(assets, name), path.join(assets, revised(name)));
+    imports["/assets/" + name] = "/assets/" + revised(name);
+  }
+  return {
+    chatFiles: [revised(chatFile), revised(route.file)],
+    importMap: JSON.stringify({ imports }),
+    entry,
+    revisedEntry: revised(entry),
+    revisedMain: revised(main),
+  };
 };

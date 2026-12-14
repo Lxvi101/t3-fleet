@@ -480,3 +480,39 @@ function arrangeProjects(graph, state, allNodes, query) {
   ];
   return finish(cards, hubs, frames, tiles, paths);
 }
+
+// Live hides everything that isn't running, in place: the board keeps the
+// layout of `surface` (Home's) and only the cards in `keep`, their frames and
+// their panels stay. Wires are drawn again between what is left, so nothing
+// that stays on the board moves.
+export function subset(surface, keep) {
+  const cards = surface.cards.filter((n) => keep.has(n.id));
+  const index = new Map(cards.map((n) => [n.id, n]));
+  const hosts = new Map(surface.hubs.map((h) => [h.id, h]));
+  const used = new Set(cards.map((n) => n.frame).filter(Boolean));
+  const frames = surface.frames.filter((f) => used.has(f.id));
+  const tiles = surface.tiles.filter((t) =>
+    t.owner && surface.cards.some((n) => n.id === t.owner)
+      ? index.has(t.owner)
+      : !t.frame || used.has(t.frame),
+  );
+  const paths = [];
+  for (const f of frames) {
+    const hub = hosts.get(f.env);
+    if (hub) paths.push({ ...edge(hub, f, f.active), color: hub.color });
+  }
+  for (const n of cards) {
+    const parent = index.get(n.parent) || (!n.frame && hosts.get(n.env));
+    if (parent && parent !== n) {
+      n.topPort = parent.y + parent.h <= n.y;
+      paths.push(
+        edge(parent, n, live(n.state), !!parent.env && parent.env !== n.env),
+      );
+    }
+  }
+  for (const t of tiles) {
+    const owner = index.get(t.owner);
+    if (owner) paths.push(edge(owner, t, true));
+  }
+  return { ...surface, cards, frames, tiles, paths };
+}

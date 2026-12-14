@@ -18,6 +18,7 @@ import {
   newTile,
   sizes,
   bounds,
+  subset,
 } from "./canvas.js";
 import {
   esc,
@@ -141,6 +142,10 @@ const panelSize = {
 };
 const hasNote = (t) => !!(t?.text?.trim() || t?.tasks?.length || t?.photos?.length);
 
+// The smallest card that shows T3's chat at a readable size.
+const CHAT_W = 480,
+  CHAT_H = 440;
+
 export function install(api) {
   if (document.querySelector("dialog[data-fleet-graph]")) return;
   document.querySelectorAll("dialog#t3-fleet").forEach((d) => d.remove());
@@ -196,8 +201,9 @@ export function install(api) {
       <strong>Fleet</strong>
       <button class="update" data-action="update" hidden><i></i><span></span></button>
       <div class="scope" role="group" aria-label="Thread activity">
-        <button data-scope="live" aria-pressed="true"><i></i>Live</button>
-        <button data-scope="24h">24h</button><button data-scope="7d">7d</button>
+        <button data-scope="home" aria-pressed="true" title="Open threads, news and anything running">Home</button>
+        <button data-scope="live" aria-pressed="false" title="Only what is running or waiting on you"><i></i>Live</button>
+        <button data-scope="7d" aria-pressed="false" title="Everything from the last 7 days">7d</button>
       </div>
       <select aria-label="Filter by machine" title="Filter by machine"><option value="">All machines</option></select>
       <div class="scope canvas-tools"><button data-action="groups" title="Group by project" aria-pressed="false">${svg("groups")}<span>Projects</span></button>
@@ -212,7 +218,7 @@ export function install(api) {
     <aside class="usage attention" hidden><div class="bar">Needs input ${button("attention", "close", "Close requests")}</div><div class="requests"></div></aside>
     <div class="pop-scrim" hidden></div>
     <div class="notice" role="status" hidden></div>
-    <div class="empty" hidden><strong></strong><button data-action="recent">Show last 24 hours</button></div>
+    <div class="empty" hidden><strong></strong><button data-action="recent">Show last 7 days</button></div>
     <div class="peek-scrim" hidden></div>
     <section class="peek-frame" hidden aria-label="Quick view"><div class="peek-bar"><i class="peek-dot"></i><strong></strong><small></small><button data-action="peekOpen" title="Open in T3 Code">${svg("jump")}<span>Open</span></button>${button("peekClose", "close", "Close quick view")}</div></section>
     <footer><span class="summary"></span>
@@ -228,7 +234,7 @@ export function install(api) {
   const { store, machines, projects, threads, detail, families, router } = api;
   setProviderIcons(api.providerIcons);
   let fullFit = false,
-    scope = "live",
+    scope = "home",
     x = 0,
     y = 0,
     z = 1,
@@ -237,8 +243,7 @@ export function install(api) {
     moved = false,
     timer,
     tick,
-    surface,
-    first = true;
+    surface;
   let state = newBoard(),
     noticeTimer,
     pop = null,
@@ -302,7 +307,7 @@ export function install(api) {
   let viewTimer;
   const viewKey = () => (state.projects ? "projectView" : "view");
   function remember() {
-    if (!search.value && !machine.value && scope === "live") {
+    if (!search.value && !machine.value && scope === "home") {
       state[viewKey()] = auto ? null : { x, y, z };
       // Wheel events can arrive many times per frame. Avoid repeatedly
       // serializing note attachments during a single pan or pinch.
@@ -323,7 +328,7 @@ export function install(api) {
   function restore() {
     const view = state[viewKey()];
     auto = true;
-    if (view && !machine.value && !search.value && scope === "live") {
+    if (view && !machine.value && !search.value && scope === "home") {
       ({ x, y, z } = view);
       auto = false;
       transform();
@@ -478,14 +483,16 @@ export function install(api) {
   }
   // Add and remove card elements as the view moves, spending at most
   // `budget` ms adding. Returns whether cards are still missing.
-  function syncVisible(budget = Infinity) {
+  function syncVisible(budget = Infinity, add = true) {
     if (!surface || !last) return false;
     const { ids, order } = wanted();
     for (const [id, el] of elements)
       if (el.card && !ids.has(id)) {
+        el.stopChat?.();
         el.remove();
         elements.delete(id);
       }
+    if (!add) return true;
     const start = performance.now();
     for (const n of order) {
       if (elements.has(n.id)) continue;
@@ -526,9 +533,16 @@ export function install(api) {
     cancelAnimationFrame(paintFrame);
     paintFrame = 0;
     if (!dialog.open || !surface) return;
-    const more = syncVisible(MOUNT_MS);
+    // While a gesture moves a large board, cards entering the view are
+    // drawn on the canvas instead of built as elements: building them is
+    // most of what a pan costs. They become elements once it stops. Cards
+    // that left are still let go.
+    const moving =
+      surface.cards.length > ALL_IN_DOM &&
+      (dialog.classList.contains("scrolling") || (drag && !drag.el && moved));
+    const more = syncVisible(MOUNT_MS, !moving);
     paint();
-    if (more) schedulePaint();
+    if (more && !moving) schedulePaint();
   }
   function paint() {
     const [W, Ht] = viewSize(),
@@ -597,6 +611,7 @@ export function install(api) {
     if (!b) return null;
     return new DOMRect(b.x * z + x, b.y * z + y, b.w * z, b.h * z);
   }
+  const shaped = (s) => (arranged?.keep ? subset(s, arranged.keep) : s);
   function setSurface(next) {
     surface = next;
     cardIndex = new Map(next.cards.map((n) => [n.id, n]));
@@ -628,11 +643,12 @@ export function install(api) {
     transform();
     remember();
   }
+  // Switching scope keeps the view exactly where it is. The order cards
+  // first landed in is kept too, so Home looks the same after 7d.
   function setScope(value) {
-    if (scope !== value) slots.clear();
     scope = value;
-    auto = true;
-    fullFit = scope !== "live";
+    auto = false;
+    fullFit = scope !== "home";
     for (const b of dialog.querySelectorAll("[data-scope]"))
       b.setAttribute("aria-pressed", String(b.dataset.scope === scope));
   }
@@ -944,15 +960,6 @@ export function install(api) {
       if (pop) pins.add(pop.owner);
       reconcile(graph, pins);
       const active = [...graph.nodes.values()].filter((n) => live(n.state));
-      if (
-        first &&
-        !active.length &&
-        graph.nodes.size &&
-        !pins.size &&
-        !Object.keys(state.tiles).length
-      )
-        setScope("24h");
-      if (graph.nodes.size) first = false;
       const options = graph.hosts
         .map(
           (h) =>
@@ -973,12 +980,16 @@ export function install(api) {
       }
       // A thread with news stays until it's read, then animates away. The
       // card behind an open quick view stays so the view can return into it.
-      const hold = new Set([...pins, ...leaving.keys(), ...departures.keys()]);
-      if (peek?.id) hold.add(peek.id);
-      const show = (ids) =>
+      // Live shows only what is running: pins wait in Home. Cards on their
+      // way out and the one behind a quick view or popover stay either way.
+      const passing = new Set([...leaving.keys(), ...departures.keys()]);
+      if (peek?.id) passing.add(peek.id);
+      if (pop?.owner) passing.add(pop.owner);
+      const hold = scope === "live" ? passing : new Set([...pins, ...passing]);
+      const show = (ids, within = scope) =>
         filterGraph(
           graph,
-          scope,
+          within,
           search.value,
           Date.now(),
           machine.value,
@@ -1006,8 +1017,19 @@ export function install(api) {
         if (n.unread || (n.id === peek?.id && wasNotified.has(n.id)))
           notified.add(n.id);
       const settled = settlePending(graph);
-      arranged = { filtered, nodes: graph.nodes, query: search.value };
-      setSurface(arrange(filtered, state, graph.nodes, search.value));
+      // Live keeps Home's layout and hides the rest in place, so switching
+      // between them never moves a card.
+      const base =
+        scope === "live"
+          ? show(new Set([...pins, ...passing, ...departing]), "home")
+          : filtered;
+      arranged = {
+        filtered: base,
+        keep: scope === "live" ? new Set(filtered.visible.keys()) : null,
+        nodes: graph.nodes,
+        query: search.value,
+      };
+      setSurface(shaped(arrange(base, state, graph.nodes, search.value)));
       // Fit first, so the cards the DOM shows are the ones in the final view.
       if (auto) fit();
       $('[data-action="groups"]').setAttribute(
@@ -1092,20 +1114,26 @@ export function install(api) {
         $(".empty strong").textContent = search.value
           ? "No matching threads"
           : scope === "live"
-            ? "No active threads"
-            : "No recent threads";
+            ? "Nothing running"
+            : scope === "home"
+              ? "No open threads"
+              : "No recent threads";
         $(".empty button").textContent = search.value
           ? "Clear search"
-          : scope === "24h"
+          : scope === "home"
             ? "Show last 7 days"
-            : "Show last 24 hours";
+            : "Show Home";
       }
       placePanel();
     } catch (error) {
       console.error("Fleet graph", error);
       empty.hidden = false;
+      // Name the file and line, so a report says where it broke.
+      const at = String(error?.stack || "").match(/\/([\w.-]+\.js):(\d+)/);
       $(".empty strong").textContent =
-        "Fleet couldn't read this T3 build. " + error.message;
+        "Fleet couldn't read this T3 build. " +
+        error.message +
+        (at ? ` (${at[1].replace(/-\w{8}\.js$/, ".js")}:${at[2]})` : "");
       $(".empty button").textContent = "Retry";
     }
   }
@@ -1893,6 +1921,35 @@ export function install(api) {
       notify("Couldn’t start a session. " + (error?.message || ""));
     }
   }
+  // A new session where you worked last: the project of the most recently
+  // updated thread on an online machine, or scratch. T3's composer can still
+  // switch machine and project, and ⌘↵ there starts it in the background and
+  // leaves a fresh draft for the next one.
+  function quickSession() {
+    if (!canStart()) {
+      notify("This T3 build can't start sessions from Fleet.");
+      return;
+    }
+    const online = new Set(hostsNow.filter((h) => h.online).map((h) => h.id));
+    let recent = null;
+    for (const n of arranged?.nodes?.values() || [])
+      if (!n.native && online.has(n.env) && (!recent || n.updated > recent.updated))
+        recent = n;
+    const env = recent?.env || [...online][0];
+    if (!env) {
+      notify("No machine is online.");
+      return;
+    }
+    const [, projectId] = recent ? JSON.parse(recent.projectKey) : [];
+    const [W, Ht] = viewSize();
+    startSession(
+      env,
+      recent?.project ? projectId : null,
+      { x: (W / 2 - x) / z, y: (Ht / 2 - y) / z },
+      new DOMRect(W / 2 - 60, Ht / 2 - 40, 120, 80),
+      recent?.project || "Scratch",
+    );
+  }
   function sessionChoices(at, rect, only) {
     const forHost = (h) => {
       const list = projectsOn(h.id);
@@ -2469,6 +2526,26 @@ export function install(api) {
       },
     ];
   }
+  // A card placed or resized by hand goes back to its automatic spot in this
+  // view. The automatic layout only places standard cards, so a resized card
+  // returns to the normal size too. A pin stays.
+  function resetMenu(n) {
+    const spots = locations();
+    if (!spots[n.id]) return [];
+    const resized = spots[n.id].w !== W || spots[n.id].h !== H;
+    return [
+      {
+        label: resized ? "Reset position and size" : "Reset position",
+        icon: "arrange",
+        hint: "Automatic",
+        run: () => {
+          delete spots[n.id];
+          save();
+          render();
+        },
+      },
+    ];
+  }
   function cardMenu(el) {
     const n = el.box,
       control = (a) => el.querySelector(`.controls [data-action="${a}"]`),
@@ -2490,6 +2567,7 @@ export function install(api) {
         icon: "pin",
         run: press("pin"),
       },
+      ...resetMenu(n),
       ...departMenu(n),
       ...(n.project
         ? [
@@ -2544,6 +2622,7 @@ export function install(api) {
     return items;
   }
   dialog.addEventListener("contextmenu", (e) => {
+    if (e.target.closest(".fleet-chat")) return;
     // Text fields and panel content keep their own menu.
     if (
       e.target.closest(
@@ -2598,6 +2677,22 @@ export function install(api) {
           run: () => frame.querySelector(".bar button").click(),
         },
       );
+      // A moved project goes back to its automatic spot. Its cards are
+      // measured from the frame, so they come along as they are. A folded
+      // project stays folded.
+      const id = frame.box.id;
+      if (state.frames[id] || state.collapsed[id]?.x != null)
+        items.push({
+          label: "Reset position",
+          icon: "arrange",
+          hint: "Automatic",
+          run: () => {
+            delete state.frames[id];
+            if (state.collapsed[id]) state.collapsed[id] = {};
+            save();
+            render();
+          },
+        });
     }
     openMenu(e.clientX, e.clientY, items);
     // Opening closed any earlier menu, which let go of its card.
@@ -2676,6 +2771,7 @@ export function install(api) {
       };
       dialog.close();
       dialog.show();
+      syncChatLayer();
       dialog.classList.add("peeking");
       $(".peek-scrim").hidden = $(".peek-frame").hidden = false;
       // Hidden until T3 has drawn the thread, so the old page never flashes.
@@ -2791,7 +2887,9 @@ export function install(api) {
         if (back) void router.navigate({ href: back, replace: true });
       } catch {}
       dialog.close();
-      dialog.showModal();
+      if (chatCount) dialog.show();
+      else dialog.showModal();
+      syncChatLayer();
       queue();
     };
     if (reduced() || !peek.geo) return finish();
@@ -3228,6 +3326,56 @@ export function install(api) {
     if (markup != null) update(el, markup);
     return el;
   }
+  // T3 mounts menus and selection tools on document.body. A modal dialog
+  // would make them inert. Keep the underlying app out of keyboard focus.
+  let chatCount = 0, inertRoot = null;
+  function syncChatLayer() {
+    const active = chatCount > 0 && dialog.open && !peek;
+    if (active && !appRoot()?.inert) {
+      inertRoot = appRoot();
+      if (inertRoot) inertRoot.inert = true;
+      // Without the top layer, T3's own z-indexed sidebar and composer would
+      // paint over the board. Body-level menus and popovers still go above.
+      inertRoot?.classList.add("fleet-under");
+    } else if (!active && inertRoot) {
+      inertRoot.inert = false;
+      inertRoot.classList.remove("fleet-under");
+      inertRoot = null;
+    }
+    if (!dialog.open || peek) return;
+    const modal = !active;
+    if (dialog.matches(":modal") === modal) return;
+    dialog.close();
+    if (active) dialog.show();
+    else dialog.showModal();
+  }
+  function syncChat(el, n) {
+    const expanded = api.mountChat && !n.native && n.w >= CHAT_W && n.h >= CHAT_H;
+    if (!expanded) return el.stopChat?.();
+    if (el.stopChat) return;
+    const chat = document.createElement("div");
+    chat.className = "fleet-chat";
+    chat.dataset.sideChatPane = n.ref.threadId;
+    chat.title = "";
+    const read = () => {
+      if (!el.box.unread) return;
+      markRead(el.box);
+      queue();
+    };
+    chat.addEventListener("pointerdown", read);
+    chat.addEventListener("focusin", read);
+    el.append(chat);
+    const unmount = api.mountChat(chat, n.ref);
+    chatCount++;
+    queueMicrotask(syncChatLayer);
+    el.stopChat = () => {
+      unmount();
+      chat.remove();
+      el.stopChat = null;
+      chatCount--;
+      queueMicrotask(syncChatLayer);
+    };
+  }
   // One thread card, from what the last render read.
   function drawCard(n) {
     const { projections, online, sources, feeds } = last;
@@ -3252,8 +3400,10 @@ export function install(api) {
       el.innerHTML = `<div class="meta"><span class="status"></span><time></time><button data-action="settle" class="settle" title="Settle · right-click to hide instead" aria-label="Settle" hidden>${svg("check")}</button>${button("open", "jump", "Open in T3 Code")}</div>
           <strong tabindex="0" role="link"></strong><p></p><div class="foot"></div>
           <div class="controls">${button("pin", "pin", "Pin to canvas")}${n.native ? "" : button("terminal", "command", "Session output") + button("git", "git", "Git changes") + button("preview", "preview", "Web preview")}${button("attach", "note", "Attach note")}${n.native ? "" : button("browser", "browser", "View browser") + button("device", "device", "View device")}<div class="badge"></div></div><div class="resize" title="Resize"></div><button class="notice" data-action="read" hidden>${svg("bell")}</button>`;
+      if (!n.native && api.mountChat)
+        el.querySelector(".resize").title = "Resize · Enlarge to chat in the grid";
       el.onclick = (e) => {
-        if (moved) return;
+        if (moved || e.target.closest(".fleet-chat")) return;
         const b = e.target.closest("button"),
           card = el.box;
         if (b) {
@@ -3363,6 +3513,7 @@ export function install(api) {
         b.setAttribute("aria-label", b.title);
       }
     }
+    syncChat(el, n);
   }
   function drawSurface(graph, projections, online) {
     const used = new Set();
@@ -3472,6 +3623,7 @@ export function install(api) {
         if (el === expandedTile) expandTile(el, false);
         el.screen?.stop();
         el.shell?.stop();
+        el.stopChat?.();
         el.remove();
         elements.delete(id);
         leaving.delete(id);
@@ -3539,6 +3691,7 @@ export function install(api) {
     for (const el of elements.values()) {
       el.screen?.stop();
       el.shell?.stop();
+      el.stopChat?.();
       el.remove();
     }
     screens.close();
@@ -3636,12 +3789,13 @@ export function install(api) {
     reset: () => zoom(1),
     recent: () => {
       if (search.value) search.value = "";
-      else setScope(scope === "24h" ? "7d" : "24h");
+      else setScope(scope === "home" ? "7d" : "home");
       auto = true;
       render();
     },
   };
   dialog.addEventListener("click", (e) => {
+    if (e.target.closest(".fleet-chat")) return;
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.mode) {
@@ -3677,6 +3831,22 @@ export function install(api) {
     render();
   };
   dialog.addEventListener("keydown", (e) => {
+    // ⌘N: a new session from anywhere on the board, inline chats included.
+    // Terminals keep it.
+    if (
+      (e.metaKey || e.ctrlKey) &&
+      !e.altKey &&
+      !e.shiftKey &&
+      e.key.toLowerCase() === "n" &&
+      !e.target.closest(".shell")
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu();
+      quickSession();
+      return;
+    }
+    if (e.target.closest(".fleet-chat")) return;
     e.stopPropagation();
     if (!menu.hidden) {
       menuKeys(e);
@@ -3733,6 +3903,19 @@ export function install(api) {
     if (e.key === "-") actions.minus();
     if (e.key === "0") actions.reset();
   });
+  // While the wheel or trackpad moves the board, cards slide under a still
+  // pointer. Hover would restyle each card it passes, so the board ignores
+  // the pointer until the gesture ends.
+  let scrollEnd = 0;
+  function scrolling() {
+    if (!scrollEnd) dialog.classList.add("scrolling");
+    clearTimeout(scrollEnd);
+    scrollEnd = setTimeout(() => {
+      scrollEnd = 0;
+      dialog.classList.remove("scrolling");
+      schedulePaint();
+    }, 150);
+  }
   dialog.addEventListener(
     "wheel",
     (e) => {
@@ -3740,8 +3923,9 @@ export function install(api) {
       if (e.target.closest(".ctx,.chip-preview")) return;
       closeMenu();
       if (e.target.closest(".pop,.pop-scrim")) return;
-      if (e.target.closest(".body,.usage") && !e.ctrlKey && !e.metaKey) return;
+      if (e.target.closest(".body,.usage,.fleet-chat") && !e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
+      scrolling();
       if (
         e.ctrlKey ||
         e.metaKey ||
@@ -3768,6 +3952,7 @@ export function install(api) {
     { passive: false },
   );
   dialog.onpointerdown = (e) => {
+    if (e.target.closest(".fleet-chat")) return;
     if (!e.target.closest(".ctx")) closeMenu();
     moved = false;
     if (
@@ -3807,6 +3992,13 @@ export function install(api) {
       kind,
       start: b && geometry(b),
       resize: e.target.matches(".resize"),
+      // The resize stop the card already sits at, so it clicks only on change.
+      stop:
+        b?.w === W && b?.h === H
+          ? "card"
+          : b?.w === CHAT_W && b?.h === CHAT_H
+            ? "chat"
+            : null,
       // A click on a project's name opens its explorer.
       projectName: !!e.target.closest(".frame .bar strong"),
       sketched: !!sketchedCard,
@@ -3919,7 +4111,7 @@ export function install(api) {
     };
     commit(next, drag, false);
     setSurface(
-      arrange(arranged.filtered, next, arranged.nodes, arranged.query),
+      shaped(arrange(arranged.filtered, next, arranged.nodes, arranged.query)),
     );
     const move = (id, box) => {
       const el = elements.get(id);
@@ -3934,6 +4126,40 @@ export function install(api) {
     // Cards that make room may move into view; the canvases follow too.
     paintNow();
     placePanel();
+  }
+  // A thread card that can chat has two stops below chat size: a normal card,
+  // or the smallest readable chat, whichever the pointer is nearer. Above
+  // that it resizes freely. Reaching a stop gives a small click.
+  function sized(d, w, h) {
+    const { start, el } = d;
+    if (d.kind !== "card" || !api.mountChat || d.b.native)
+      return {
+        ...start,
+        w: Math.max(266, w),
+        h: Math.max(el.matches(".node") ? H : 160, h),
+      };
+    const chat = w >= (W + CHAT_W) / 2 && h >= (H + CHAT_H) / 2;
+    const stop = chat
+      ? w <= CHAT_W || h <= CHAT_H
+        ? "chat"
+        : null
+      : "card";
+    if (stop && stop !== d.stop) snapped(el);
+    d.stop = stop;
+    return chat
+      ? { ...start, w: Math.max(CHAT_W, w), h: Math.max(CHAT_H, h) }
+      : { ...start, w: W, h: H };
+  }
+  let snapTimer = 0;
+  function snapped(el) {
+    // Haptics where the browser has them. macOS gives a web page none.
+    navigator.vibrate?.(8);
+    if (reduced()) return;
+    el.classList.remove("snapped");
+    void el.offsetWidth;
+    el.classList.add("snapped");
+    clearTimeout(snapTimer);
+    snapTimer = setTimeout(() => el.classList.remove("snapped"), 320);
   }
   dialog.onpointermove = (e) => {
     if (!drag || drag.id !== e.pointerId) return;
@@ -3953,11 +4179,7 @@ export function install(api) {
     }
     el.classList.add("moving");
     drag.g = resize
-      ? {
-          ...start,
-          w: Math.max(266, start.w + dx / z),
-          h: Math.max(el.matches(".node") ? H : 160, start.h + dy / z),
-        }
+      ? sized(drag, start.w + dx / z, start.h + dy / z)
       : { ...start, x: start.x + dx / z, y: start.y + dy / z };
     if (!previewRequest) previewRequest = requestAnimationFrame(preview);
   };

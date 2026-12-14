@@ -181,6 +181,10 @@ const shell = harness
     await frames();
     await frames();
     assert.ok(await allNear(), "panning drops cards that left the view");
+    // Cards that came into view are drawn while the gesture lasts and
+    // become elements once it ends.
+    await page.waitForTimeout(250);
+    await frames();
     const after = await page.evaluate(() =>
       [...document.querySelectorAll(".node strong")].map((s) => s.textContent),
     );

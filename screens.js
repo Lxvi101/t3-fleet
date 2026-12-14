@@ -56,7 +56,9 @@ export function screenSources(api, queue) {
         const sub = subs.get(n.env),
           result = sub && api.store.get(sub.atom);
         if (result?._tag === "Success") {
-          const { sessions, devices, hosts } = result.value;
+          // T3 itself falls back to empty lists: a machine on another T3
+          // version can leave one out.
+          const { sessions = [], devices = [], hosts = [] } = result.value || {};
           const hostName = (id) => {
             const h = hosts.find((h) => h.id === id);
             return hosts.length > 1 ? h?.name || h?.label || "" : "";

@@ -17,7 +17,7 @@ hosts.push({environmentId:'C',environmentLabel:'Idle server',connectionState:'co
 const load=window.load={_tag:'Success',timestamp:Date.now(),value:{cpuCount:10,cpuUtilization:0.36,totalMemoryBytes:16*2**30,availableMemoryBytes:7*2**30}};
 rows[2].hasPendingUserInput=true;
 const tabs=window.tabs={'A:0':{sessions:{one:{title:"Docs",tabId:"one",runtime:"server"},two:{title:"Home",tabId:"two",runtime:"server"}},activeTabId:"two"}};
-const devices={devices:[{hostId:"mac",id:"phone",platform:"ios",name:"Test phone"},{hostId:"mac",id:"pad",platform:"ios",name:"Test iPad",booted:true},{hostId:"mac",id:"off",platform:"ios",name:"Shut down sim",booted:false}],hosts:[],sessions:[{threadId:"0",hostId:"mac",deviceId:"phone"}]};
+const devices={devices:[{hostId:"mac",id:"phone",platform:"ios",name:"Test phone"},{hostId:"mac",id:"pad",platform:"ios",name:"Test iPad",booted:true},{hostId:"mac",id:"off",platform:"ios",name:"Shut down sim",booted:false}],hosts:[],sessions:[{threadId:"0",hostId:"mac",deviceId:"phone"}]};window.devices=devices;
 window.feeds=0;
 window.reports=[];
 const aggregateUsage=rows=>{
@@ -28,6 +28,12 @@ const aggregateUsage=rows=>{
 window.calls=[];window.shellCloses=()=>calls.filter(([op,a])=>op==="close"&&!a.input.terminalId.startsWith("fleet-probe")).length;window.attached=[];window.probe={value:{output:{chunks:[],nextOffset:0}}};window.updateOut={value:{output:{chunks:[],nextOffset:0}}};window.sessionCount=0;window.forwards=[];window.desktopBridge={preview:{sharesLoopback:async e=>e==='A',listPortForwards:async()=>[],forwardPort:async(e,p)=>{window.forwards.push([e,p]);return {environmentId:e,remotePort:p,localPort:p+1000}}}};
 const shellAtom={_tag:"Success",value:{status:"running",output:{chunks:[{startOffset:0,data:"fleet$ "}],nextOffset:7}}};
 install({
+  mountChat:(el,ref)=>{
+    window.chatRef=ref;
+    el.innerHTML='<p>Message</p><button>Quote</button><textarea></textarea>';
+    el.querySelector("button").onclick=()=>el.querySelector("textarea").value="Quoted ";
+    return ()=>window.chatRef=null;
+  },
   terminal:{attach:({environmentId,input})=>{attached.push({environmentId,...input});return shellAtom},write:"write",resize:"resize",close:"close",open:"open",observe:({input})=>input.terminalId.startsWith("fleet-probe")?window.probe:input.terminalId.startsWith("fleet-update")?window.updateOut:({})},
   fleetVersion:"v1.0.0",
   threadCommands:{startTurn:"startTurn",settle:"settle"},
@@ -106,6 +112,56 @@ window.rows=rows;
       notify.forEach((f) => f());
     });
     await page.getByText("Review sync changes").waitFor();
+    // Live narrows the board to what is running or waiting on you; Home
+    // brings the rest of the workspace back.
+    {
+      const states = () => page.locator(".node").evaluateAll((els) => els.map((el) => el.dataset.state));
+      await page.evaluate(() => {
+        const ago = new Date(Date.now() - 60000).toISOString();
+        rows.push({id:'calm',title:'Finished and open',idle:true,source:{},environmentId:'A',projectId:0,modelSelection:{model:'m'},updatedAt:ago,lastVisitedAt:new Date().toISOString(),latestRun:{status:'completed',completedAt:ago},lineage:{}});
+        notify.forEach((f) => f());
+      });
+      const calm = page.locator(".node", { hasText: "Finished and open" });
+      await calm.waitFor();
+      const home = await states();
+      // Nothing moves: the view stays and every card that stays keeps its spot.
+      const spots = () => page.evaluate(() => ({
+        view: document.querySelector(".board").style.transform,
+        cards: Object.fromEntries([...document.querySelectorAll(".node")].map((el) => [el.querySelector("strong").textContent, el.style.transform])),
+      }));
+      const before = await spots();
+      await page.locator('[data-scope="live"]').click();
+      await page.waitForFunction((n) => document.querySelectorAll(".node").length < n, home.length);
+      const during = await spots();
+      assert.equal(during.view, before.view, "the view stays");
+      for (const [title, at] of Object.entries(during.cards))
+        assert.equal(at, before.cards[title], title + " stays where it was");
+      const live = await states();
+      assert.ok(live.length > 0, "running cards stay");
+      assert.ok(live.every((s) => ["Running", "Waiting", "Message", "Input", "Approval", "Limited"].includes(s)), live.join());
+      assert.equal(await calm.count(), 0);
+      await page.locator('[data-scope="home"]').click();
+      await calm.waitFor();
+      assert.deepEqual(await spots(), before, "Home comes back exactly as it was");
+      await page.evaluate(() => {
+        rows.splice(rows.findIndex((r) => r.id === "calm"), 1);
+        notify.forEach((f) => f());
+      });
+      await calm.waitFor({ state: "detached" });
+    }
+    // A machine whose device state leaves out a list (another T3 version)
+    // never breaks the board.
+    await page.evaluate(() => {
+      window.savedSessions = window.devices.sessions;
+      delete window.devices.sessions;
+      notify.forEach((f) => f());
+    });
+    await page.waitForTimeout(400);
+    assert.equal(await page.locator(".empty").isVisible(), false, await page.locator(".empty").textContent());
+    await page.evaluate(() => {
+      window.devices.sessions = window.savedSessions;
+      notify.forEach((f) => f());
+    });
     await page.getByLabel("Zoom in").click();
     await page.getByLabel("Fit graph (F)").click();
 
@@ -116,6 +172,13 @@ window.rows=rows;
     const root = page.locator(".node").filter({ hasText: "Improve the card" });
     await root.getByText("Context 19%").waitFor();
     await snap("canvas");
+    // A question lights its card blue, like news; an ordinary card doesn't.
+    const asking = page.locator(".node").filter({ hasText: "Review sync changes" });
+    assert.equal(await asking.getAttribute("data-state"), "Input");
+    const glow = (card) => card.evaluate((el) => getComputedStyle(el).getPropertyValue("--news").trim());
+    assert.equal(await glow(asking), "#8fb8ff");
+    assert.notEqual(await asking.evaluate((el) => getComputedStyle(el).boxShadow), "none");
+    assert.equal(await glow(root), "");
     await page.locator(".summary button").click();
     await page.locator(".requests").getByText("Review sync changes").waitFor();
     await snap("requests");
@@ -553,9 +616,58 @@ window.rows=rows;
       assert.deepEqual(await wires(), during, "release keeps the previewed wires");
       assert.deepEqual(await root.boundingBox(), box);
     }
-    const before = await root.boundingBox();
-    await drag(root.locator(".resize"), 44, 30);
-    assert.ok((await root.boundingBox()).width > before.width + 40);
+    const chat = root.locator(".fleet-chat");
+    assert.equal(await chat.count(), 0);
+    // Below chat size a card has two stops, a normal card and the smallest
+    // readable chat, each with a click. Above that it resizes freely.
+    await page.evaluate(() => Object.defineProperty(navigator, "vibrate", {
+      configurable: true, value: () => (window.buzz = (window.buzz || 0) + 1),
+    }));
+    const size = () => root.evaluate((el) => [parseFloat(el.style.width), parseFloat(el.style.height)]);
+    const zoom = await root.evaluate((el) => el.getBoundingClientRect().width / parseFloat(el.style.width));
+    await drag(root.locator(".resize"), 40 * zoom, 40 * zoom);
+    assert.deepEqual(await size(), [304, 184], "a small pull springs back");
+    const clicks = await page.evaluate(() => window.buzz || 0);
+    await drag(root.locator(".resize"), 130 * zoom, 150 * zoom);
+    assert.deepEqual(await size(), [480, 440], "past halfway it snaps to chat size");
+    await chat.waitFor();
+    assert.equal(await page.evaluate(() => window.buzz), clicks + 1);
+    await drag(root.locator(".resize"), -130 * zoom, -150 * zoom);
+    assert.deepEqual(await size(), [304, 184]);
+    await chat.waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => window.buzz), clicks + 2);
+    await page.waitForTimeout(350); // let the snap settle before grabbing the corner again
+    await drag(root.locator(".resize"), 260, 330);
+    await chat.waitFor();
+    assert.deepEqual(await page.evaluate(() => window.chatRef), { environmentId: "A", threadId: "0" });
+    assert.equal(await chat.locator("p").isVisible(), true);
+    assert.equal(await root.locator(":scope > p").isVisible(), false);
+    // T3's own layers (here a z-index 50 composer) stay under the board.
+    await page.evaluate(() => (document.querySelector("[data-slot=sidebar-inset]").style.zIndex = "50"));
+    // Inert content is skipped by hit testing, so look with it lifted.
+    assert.equal(await page.evaluate(() => {
+      const app = document.getElementById("root");
+      app.inert = false;
+      const top = document.elementFromPoint(innerWidth - 20, innerHeight - 20);
+      app.inert = true;
+      return !!top?.closest("#t3-fleet");
+    }), true);
+    await chat.getByText("Quote").click();
+    const composer = chat.locator("textarea");
+    await composer.focus();
+    await page.keyboard.type("f");
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => notify.forEach((f) => f()));
+    await page.waitForTimeout(150);
+    assert.equal(await composer.inputValue(), "Quoted f");
+    assert.equal(await page.locator(".peek-frame").isVisible(), false);
+    assert.equal(await chat.evaluate((el) => el.dispatchEvent(new WheelEvent("wheel", {
+      bubbles: true, cancelable: true, deltaY: 100,
+    }))), true);
+    await drag(root.locator(".resize"), -260, -330);
+    await chat.waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => window.chatRef), null);
+    assert.equal(await page.locator("#t3-fleet:modal").count(), 1);
     await root.getByLabel("Attach note").click();
     await page.getByLabel("Note text").fill("remember this");
     await page.getByText("＋ Checklist").click();
@@ -583,7 +695,7 @@ window.rows=rows;
       true,
     );
     assert.equal(await page.getByAltText("Attached screenshot").count(), 1);
-    assert.ok((await root.boundingBox()).width > before.width + 40);
+    assert.deepEqual(await size(), [304, 184], "the card keeps its snapped size");
     await page.getByLabel("Pin to canvas", { exact: true }).last().click();
     await page.reload();
     await page.getByLabel("Fleet", { exact: true }).click();
@@ -736,6 +848,15 @@ window.rows=rows;
     assert.deepEqual(await page.evaluate(() => window.started), { environmentId: "B", projectId: "scratch-B" });
     await page.mouse.click(20, 500);
     await frame.waitFor({ state: "hidden" });
+    // ⌘N opens a new session from anywhere on the board, in the project of
+    // the thread worked on last.
+    await page.evaluate(() => (window.started = null));
+    await page.keyboard.press("Meta+n");
+    await frame.getByText("New session").waitFor();
+    const quick = await page.evaluate(() => window.started);
+    assert.ok(quick?.environmentId && quick.projectId != null, "⌘N started a draft: " + JSON.stringify(quick));
+    await page.mouse.click(20, 500);
+    await frame.waitFor({ state: "hidden" });
     // A thread that finished since it was last read stays with a bell. Once
     // it's read it animates off the board.
     await page.evaluate(() => {
@@ -818,6 +939,7 @@ window.rows=rows;
     };
     assert.ok(await inFrame(), "terminal sits inside the frame");
     const shellBefore = await frameShell.boundingBox();
+    const frameHome = await projectFrame.boundingBox();
     {
       const bar = await projectFrame.locator(".bar strong").boundingBox();
       await page.mouse.move(bar.x + 5, bar.y + 5);
@@ -832,6 +954,20 @@ window.rows=rows;
     assert.equal(await frameShell.count(), 0, "folds away with the frame");
     await page.getByLabel("Expand project").click();
     await frameShell.getByText("fleet$").waitFor();
+    // A moved project can go back to its automatic spot.
+    await projectFrame.locator(".bar strong").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Reset position" }).click();
+    await page.waitForFunction(
+      ([x, y]) => {
+        const b = [...document.querySelectorAll(".frame")].find((f) => f.textContent.includes("T3 Code"))?.getBoundingClientRect();
+        return b && Math.abs(b.x - x) < 1 && Math.abs(b.y - y) < 1;
+      },
+      [frameHome.x, frameHome.y],
+    );
+    assert.ok(await inFrame(), "its objects come along");
+    await projectFrame.locator(".bar strong").click({ button: "right" });
+    assert.equal(await page.getByRole("menuitem", { name: "Reset position" }).count(), 0, "back to automatic");
+    await page.keyboard.press("Escape");
     page.once("dialog", (d) => d.accept());
     await frameShell.getByLabel("End terminal").click();
     await frameShell.waitFor({ state: "detached" });
@@ -875,6 +1011,34 @@ window.rows=rows;
     );
     await page.locator(".frame", { hasText: "Repo 4" }).waitFor();
     await page.getByTitle("Group by project").click();
+    // Right-click a moved card: it can go back to its automatic spot.
+    {
+      const moved = page.locator(".node", { hasText: "Update customer pages" });
+      await moved.waitFor();
+      const home = await moved.boundingBox();
+      await moved.locator("strong").click({ button: "right" });
+      assert.equal(await page.getByRole("menuitem", { name: /^Reset position/ }).count(), 0, "nothing to reset yet");
+      await page.keyboard.press("Escape");
+      const meta = await moved.locator(".meta").boundingBox();
+      await page.mouse.move(meta.x + 20, meta.y + 5);
+      await page.mouse.down();
+      await page.mouse.move(meta.x + 140, meta.y + 125, { steps: 8 });
+      await page.mouse.up();
+      assert.notDeepEqual(await moved.boundingBox(), home);
+      await moved.locator("strong").click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Reset position", exact: false }).click();
+      await page.waitForFunction(
+        ([x, y]) => {
+          const el = [...document.querySelectorAll(".node")].find((n) => n.textContent.includes("Update customer pages"));
+          const b = el?.getBoundingClientRect();
+          return b && Math.abs(b.x - x) < 1 && Math.abs(b.y - y) < 1;
+        },
+        [home.x, home.y],
+      );
+      await moved.locator("strong").click({ button: "right" });
+      assert.equal(await page.getByRole("menuitem", { name: /^Reset position/ }).count(), 0, "back to automatic");
+      await page.keyboard.press("Escape");
+    }
     console.log("live drag, new session and project drop passed");
 
     // Right-click a machine: sessions and terminals start on that machine.

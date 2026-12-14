@@ -4,11 +4,11 @@ Fleet adds a live canvas to T3 Code, showing agent threads across your connected
 
 ![Fleet canvas with linked agent sessions](docs/canvas.png)
 
-## What's new in 1.2
+## What's new in 1.3
 
-![Grid 1.2 for T3 Code: organize threads in one click, account usage, project explorer, in-app updates, machine activity, a faster canvas, settle or hide, preview suggestions, unread results and sessions on any machine](docs/grid-1.2.jpg)
+![Grid 1.3 for T3 Code: chat in the grid, waiting threads glow blue, Home, Live and 7d, a new session from anywhere with ⌘N, and cards that snap to chat size](docs/grid-1.3.jpg)
 
-Details are in the [1.2 release notes](https://github.com/Lxvi101/t3-grid/releases/tag/v1.2.0).
+Details are in the [1.3 release notes](https://github.com/Lxvi101/t3-grid/releases/tag/v1.3.0). Earlier: [1.2](https://github.com/Lxvi101/t3-grid/releases/tag/v1.2.0).
 
 ## Install
 
@@ -26,13 +26,14 @@ The installer keeps the source at `~/.t3/frontend-src/fleet` and installs an upd
 
 - Open **Fleet** at the bottom of the T3 Code sidebar. Drag the canvas to pan; pinch or use **+** and **−** to zoom. Press **F** to fit everything. It follows T3 Code's appearance: light when T3 is light, dark when it's dark.
 - Every open thread is on the canvas. When you're done with one, click its check to settle it in T3; it leaves the canvas. To keep it open but out of the way, right-click the check and choose **Hide from canvas**: it moves to the shelf at the bottom, and you can drag it back.
-- Click a thread card to read and reply in a quick view. Drag a card to pin it in place. Cards keep their place when a thread asks a question or finishes.
+- Click a thread card to read and reply in a quick view. Drag the bottom-right corner past halfway and the card snaps to chat size, with T3’s full chat inside. Select text to quote it, reply in place, or shrink the card to bring back the summary. Drag a card by its header to pin it in place; right-click it and choose **Reset position** to put it back. Threads with a question or approval glow blue until you answer. Cards keep their place when a thread asks a question or finishes.
 - Right-click the canvas to start a session or add a terminal, note or web preview. Right-click a machine, thread or project frame to start one there, and for more actions. **Arrange board** in the same menu tidies everything you placed by hand, and **Undo** puts it back.
 - Click a machine to see its load and the processes using the most CPU right now. Fleet reads them through a private T3 terminal, only while that machine is on view. **Clean up** starts an agent on that machine with the provider and model you pick. Edit its prompt, or have it ask before running commands, under the cleaner's settings. Drag a machine to move it with its threads.
 - Card buttons open a thread's terminal output, Git changes, web preview, browser or device. You can tap, swipe and type in a device view. A web preview of `localhost` on another machine reaches it through T3's port forwarding. The preview suggests addresses: dev servers running on that machine now, localhost links its agent mentioned, and ones you opened there before.
 - Rings at the top right show each provider account's weekly limit, emptying as you use it. Click them for **Usage**, which lists every account T3 reads on your machines once, with its weekly and session windows, or why T3 can't read it.
 - Click a project's name, on its frame or on a card, to see everywhere it lives: its folder on each machine and the worktrees its open sessions use, whether anything there is uncommitted, and which sessions work in each. Commit from those sessions in T3 Code.
-- Turn on **Projects** to group threads in project frames. Use **Live**, **24h** or **7d** to change the time range, and filter by machine.
+- Turn on **Projects** to group threads in project frames. **Home** shows your open threads, news and anything running. **Live** shows only what is running or waiting on you. **7d** adds everything from the last week. You can also filter by machine.
+- Press **⌘N** anywhere on the board to start a new session. In the draft, **⌘↵** starts it in the background and leaves a fresh draft for the next one.
 - Threads that finished or failed since you last read them glow and show **New** and a bell until you open them or dismiss the bell. This follows T3's "Done" label. Settled threads stay off the canvas. **Needs input** shows threads waiting for a question or approval.
 
 ## How to get your usage display right

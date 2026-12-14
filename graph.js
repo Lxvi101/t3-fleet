@@ -96,7 +96,7 @@ export function readGraph(api, projections = new Map()) {
       .map((p) => [key(p.environmentId, p.id), p]),
   );
   const nodes = new Map();
-  for (const t of store.get(threads.visibleThreadShellsAtom)) {
+  for (const t of store.get(threads.visibleThreadShellsAtom) ?? []) {
     const env = t.environmentId;
     if (t.archivedAt || t.deletedAt || !names.has(env)) continue;
     const id = key(env, t.id),
@@ -233,7 +233,9 @@ export function filterGraph(
   const keep = new Set(),
     matches = new Set();
   const q = query.trim().toLowerCase();
-  const cutoff = now - (scope === "7d" ? 7 : 1) * 86400000;
+  // Home: open threads, anything running and news. Live: only what is
+  // running or waiting on you. 7d: Home plus everything from the last week.
+  const cutoff = now - 7 * 86400000;
   const tucked = (n) => {
     for (let p = n, i = 0; p && i < 64; p = nodes.get(p.parent), i++)
       if (hidden.has(p.id)) return true;
@@ -245,10 +247,11 @@ export function filterGraph(
       !pins.has(n.id) &&
       (tucked(n) ||
         (!live(n.state) &&
-          // News on a settled thread stays in T3's settled list.
-          !(n.unread && n.open) &&
-          !(n.open && n.listed) &&
-          (scope === "live" || n.updated < cutoff)))
+          (scope === "live" ||
+            // News on a settled thread stays in T3's settled list.
+            (!(n.unread && n.open) &&
+              !(n.open && n.listed) &&
+              (scope !== "7d" || n.updated < cutoff)))))
     )
       continue;
     if (

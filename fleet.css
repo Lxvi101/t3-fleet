@@ -1,3 +1,5 @@
+/* Keep Fleet's button, typography and icon rules out of T3's chat. */
+@scope (:root) to (.fleet-chat) {
 .t3-fleet-item {
   flex: 0 0 auto;
 }
@@ -27,7 +29,7 @@
 #t3-fleet {
   --bg: #101110;
   --fg: #f4f4ef;
-  --muted: #a2a3a2;
+  --fleet-muted: #a2a3a2;
   --line: #ffffff17;
   --hot: #ff8359;
   color-scheme: dark;
@@ -189,7 +191,7 @@
     0 3px 14px #0003,
     inset 0 1px #ffffff04;
   backdrop-filter: blur(16px);
-  color: var(--muted);
+  color: var(--fleet-muted);
 }
 #t3-fleet .scope button {
   height: 28px;
@@ -285,7 +287,7 @@
   padding-left: 12px;
   border-left: 1px solid #ffffff24;
   font-size: 12px;
-  color: var(--muted);
+  color: var(--fleet-muted);
 }
 #t3-fleet .board {
   position: absolute;
@@ -425,13 +427,15 @@
 }
 #t3-fleet
   .node:is(
-    [data-state="Approval"],
-    [data-state="Input"],
     [data-state="Limited"],
     [data-state="Waiting"]
   ) {
   --state: #f4ce79;
   --edge: #ffd35b60;
+}
+#t3-fleet .node:is([data-state="Approval"], [data-state="Input"]) {
+  --state: #8fb8ff;
+  --edge: #8fb8ff60;
 }
 #t3-fleet .node[data-state="Failed"] {
   --state: #ff8284;
@@ -525,6 +529,31 @@
   margin-left: 1px;
 }
 #t3-fleet .node.unread strong {
+  color: #ffffff;
+}
+/* Waiting on you: a question or an approval. Lit blue, like unread news,
+   until it's answered, whether or not you've looked. */
+#t3-fleet .node:is([data-state="Approval"], [data-state="Input"]) {
+  --news: #8fb8ff;
+  border-color: color-mix(in srgb, var(--news) 62%, transparent);
+  background:
+    radial-gradient(
+      120% 80% at 0% 0%,
+      color-mix(in srgb, var(--news) 13%, transparent),
+      transparent 62%
+    ),
+    linear-gradient(120deg, #242624, #1d1e1d);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--news) 22%, transparent),
+    0 0 26px color-mix(in srgb, var(--news) 16%, transparent),
+    0 8px 22px #0003;
+}
+#t3-fleet .node:is([data-state="Approval"], [data-state="Input"]) .status i {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--news) 18%, transparent),
+    0 0 9px var(--news);
+}
+#t3-fleet .node:is([data-state="Approval"], [data-state="Input"]) strong {
   color: #ffffff;
 }
 /* Read and finished cards step back so the new ones stand out. */
@@ -884,7 +913,7 @@
   white-space: nowrap;
 }
 #t3-fleet .bar button {
-  color: var(--muted);
+  color: var(--fleet-muted);
 }
 #t3-fleet .frame .bar {
   height: 52px;
@@ -905,6 +934,26 @@
 }
 #t3-fleet .moving:not(.frame) {
   z-index: 3;
+}
+/* A resize reached a stop: the card settles into it with a little give. */
+#t3-fleet .node.snapped {
+  transition:
+    width 0.2s cubic-bezier(0.25, 1.35, 0.45, 1),
+    height 0.2s cubic-bezier(0.25, 1.35, 0.45, 1);
+  animation: fleet-snap 0.32s ease-out;
+}
+@keyframes fleet-snap {
+  from {
+    outline: 2px solid color-mix(in srgb, var(--tone) 70%, transparent);
+    outline-offset: 0;
+  }
+  to {
+    outline: 2px solid transparent;
+    outline-offset: 7px;
+  }
+}
+#t3-fleet.scrolling .board {
+  pointer-events: none;
 }
 #t3-fleet.panning .wires {
   opacity: 0.35;
@@ -938,7 +987,7 @@
 }
 #t3-fleet .git p {
   margin: 6px 0;
-  color: var(--muted);
+  color: var(--fleet-muted);
 }
 #t3-fleet .delta,
 #t3-fleet .window {
@@ -990,7 +1039,7 @@
   font-size: 13px;
   text-align: center;
   max-width: 320px;
-  color: var(--muted);
+  color: var(--fleet-muted);
 }
 #t3-fleet .preview .body > small.via {
   margin: 0;
@@ -1043,7 +1092,7 @@
   color: #eef0ec;
 }
 #t3-fleet .preview .suggest small {
-  color: var(--muted);
+  color: var(--fleet-muted);
   font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1293,7 +1342,7 @@
   font-variant-numeric: tabular-nums;
 }
 #t3-fleet .load-meter.missing b {
-  color: var(--muted);
+  color: var(--fleet-muted);
 }
 #t3-fleet .load-meter .track {
   border-radius: 8px;
@@ -1347,7 +1396,7 @@
   width: 17px;
   height: 17px;
   flex: none;
-  color: var(--muted);
+  color: var(--fleet-muted);
 }
 #t3-fleet .ex-head > div {
   min-width: 0;
@@ -1365,7 +1414,7 @@
 #t3-fleet .ex-none,
 #t3-fleet .ex-hint {
   font-size: 11.5px;
-  color: var(--muted);
+  color: var(--fleet-muted);
 }
 #t3-fleet .ex-state {
   display: inline-flex;
@@ -1386,7 +1435,7 @@
   color: #f2c274;
 }
 #t3-fleet .ex-state.off {
-  color: var(--muted);
+  color: var(--fleet-muted);
   font-weight: 450;
 }
 #t3-fleet .ex-dirty summary {
@@ -1403,7 +1452,7 @@
   content: "›";
   display: inline-block;
   margin-left: auto;
-  color: var(--muted);
+  color: var(--fleet-muted);
   transition: rotate 0.15s;
 }
 #t3-fleet .ex-dirty[open] summary::after {
@@ -1449,7 +1498,7 @@
   white-space: nowrap;
 }
 #t3-fleet .ex-session small {
-  color: var(--muted);
+  color: var(--fleet-muted);
   font-size: 10.5px;
 }
 #t3-fleet .ex-session i {
@@ -1459,8 +1508,11 @@
 #t3-fleet .ex-session[data-state="Running"] i {
   background: #ff9974;
 }
-#t3-fleet .ex-session:is([data-state="Input"], [data-state="Approval"], [data-state="Waiting"]) i {
+#t3-fleet .ex-session[data-state="Waiting"] i {
   background: #f4ce79;
+}
+#t3-fleet .ex-session:is([data-state="Input"], [data-state="Approval"]) i {
+  background: #8fb8ff;
 }
 #t3-fleet .ex-session[data-state="Done"] i {
   background: #8dceaa;
@@ -1507,7 +1559,7 @@
   height: 15px;
   flex: none;
   fill: none;
-  stroke: var(--muted);
+  stroke: var(--fleet-muted);
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -1706,7 +1758,7 @@
   width: 28px;
   height: 28px;
   flex: none;
-  color: var(--muted);
+  color: var(--fleet-muted);
 }
 #t3-fleet .cleaner-head button[aria-expanded="true"] {
   color: white;
@@ -1772,7 +1824,7 @@
   font-weight: 550;
 }
 #t3-fleet .cleaner-settings label small {
-  color: var(--muted);
+  color: var(--fleet-muted);
   font-weight: 400;
   margin-left: 4px;
 }
@@ -1792,7 +1844,7 @@
 #t3-fleet .cleaner-settings > button {
   justify-self: start;
   font-size: 11.5px;
-  color: var(--muted);
+  color: var(--fleet-muted);
   padding: 4px 6px;
   margin-left: -6px;
 }
@@ -1819,15 +1871,18 @@
 
 #t3-fleet .summary button {
   pointer-events: auto;
-  color: #ff9a76;
+  color: #8fb8ff;
   margin: -5px 0;
   padding: 5px 7px;
-  background: #ff835912;
+  background: #8fb8ff17;
   gap: 4px;
 }
 #t3-fleet .summary button:hover,
 #t3-fleet .summary button[aria-expanded="true"] {
-  background: #ff835928;
+  background: #8fb8ff30;
+}
+#t3-fleet .summary button svg {
+  color: inherit;
 }
 #t3-fleet .summary button[aria-expanded="false"] svg {
   transform: rotate(180deg);
@@ -1860,7 +1915,7 @@
 #t3-fleet .requests span,
 #t3-fleet .requests small {
   grid-column: 1/-1;
-  color: var(--muted);
+  color: var(--fleet-muted);
 }
 #t3-fleet .requests span {
   color: #ffac8c;
@@ -2048,7 +2103,7 @@
   padding: 7px 12px;
   background: #181a18;
   font-size: 11px;
-  color: var(--muted);
+  color: var(--fleet-muted);
 }
 #t3-fleet .screen-tools select {
   min-width: 0;
@@ -2126,7 +2181,7 @@
   border-bottom: 1px solid var(--line);
 }
 #t3-fleet .report-modes button {
-  color: var(--muted);
+  color: var(--fleet-muted);
   height: 39px;
   font-size: 13px;
   font-weight: 500;
@@ -2230,7 +2285,7 @@
 }
 #t3-fleet .acct-head small {
   font-size: 11px;
-  color: var(--muted);
+  color: var(--fleet-muted);
   overflow-wrap: anywhere;
 }
 #t3-fleet .acct-head .fleet-ring {
@@ -2275,7 +2330,7 @@
 }
 #t3-fleet header .rings small {
   font-size: 11px;
-  color: var(--muted);
+  color: var(--fleet-muted);
   margin: 0 3px;
 }
 #t3-fleet .fleet-ring circle {
@@ -2759,9 +2814,14 @@
   background: var(--hot);
   box-shadow: 0 0 0 3px #ff835926;
 }
-#t3-fleet .chip:is([data-state="Input"], [data-state="Approval"], [data-state="Limited"]) i,
-#t3-fleet .peek-bar:is([data-state="Input"], [data-state="Approval"], [data-state="Limited"]) .peek-dot {
+#t3-fleet .chip[data-state="Limited"] i,
+#t3-fleet .peek-bar[data-state="Limited"] .peek-dot {
   background: #f5cf6b;
+}
+#t3-fleet .chip:is([data-state="Input"], [data-state="Approval"]) i,
+#t3-fleet .peek-bar:is([data-state="Input"], [data-state="Approval"]) .peek-dot {
+  background: #8fb8ff;
+  box-shadow: 0 0 0 3px #8fb8ff33;
 }
 #t3-fleet .chip[data-state="Failed"] i {
   background: #ff7b6b;
@@ -2936,8 +2996,11 @@
 #t3-fleet .chip-preview:is([data-state="Running"], [data-state="Waiting"]) .pv-head i {
   background: var(--hot);
 }
-#t3-fleet .chip-preview:is([data-state="Input"], [data-state="Approval"], [data-state="Limited"]) .pv-head i {
+#t3-fleet .chip-preview[data-state="Limited"] .pv-head i {
   background: #f5cf6b;
+}
+#t3-fleet .chip-preview:is([data-state="Input"], [data-state="Approval"]) .pv-head i {
+  background: #8fb8ff;
 }
 #t3-fleet .pv-head time {
   margin-left: auto;
@@ -3010,4 +3073,40 @@
 }
 #t3-fleet .chip-preview:hover {
   border-color: #ffffff2e;
+}
+
+#t3-fleet:has(.fleet-chat):not(.peeking) {
+  position: fixed;
+  z-index: 1;
+}
+#root.fleet-under {
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
+}
+#t3-fleet .node:has(> .fleet-chat) > p {
+  display: none;
+}
+#t3-fleet .node:has(> .fleet-chat) > :is(.foot, .controls) {
+  order: 1;
+}
+#t3-fleet .node:has(> .fleet-chat) > strong {
+  -webkit-line-clamp: 1;
+}
+}
+.fleet-chat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  margin: 4px -8px 0;
+  overflow: clip;
+  border-radius: 9px;
+  background: var(--background);
+  color: var(--foreground);
+  font: normal 1rem/1.5 var(--font-sans, system-ui);
+  letter-spacing: normal;
+  user-select: text;
+  cursor: auto;
 }

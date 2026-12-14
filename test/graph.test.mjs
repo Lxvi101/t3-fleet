@@ -53,7 +53,7 @@ test("native siblings, nested agents and shell-backed children appear once", () 
       ],
     ]),
   );
-  const graph = filterGraph(data, "live", "Nested");
+  const graph = filterGraph(data, "home", "Nested");
   assert.equal(graph.matches, 1);
   assert.equal(data.nodes.size, 3);
   assert.equal(graph.groups.length, 1);
@@ -73,7 +73,7 @@ test("cross-machine delegation keeps distinct thread ids and a remote edge", () 
       delegatedFrom: { environmentId: "A", threadId: "root" },
     },
   ]);
-  const result = layout(filterGraph(data, "live", "", now, "B"));
+  const result = layout(filterGraph(data, "home", "", now, "B"));
   assert.equal(result.hubs.length, 2);
   assert.equal(result.paths.filter((p) => p.remote).length, 1);
   assert.notEqual(result.cards[0].id, result.cards[1].id);
@@ -89,11 +89,11 @@ test("scope, search, hidden hosts and archived threads", () => {
     },
     { id: "waiting", s: "approval" },
   ]);
-  assert.equal(filterGraph(d, "24h", "", now).matches, 1);
+  assert.equal(filterGraph(d, "home", "", now).matches, 1);
   assert.equal(filterGraph(d, "7d", "Example", now).matches, 2);
   assert.equal(filterGraph(d, "7d", "", now, "C").matches, 0);
   assert.equal(
-    filterGraph(d, "live", "", now).visible.get(key("A", "waiting")).state,
+    filterGraph(d, "home", "", now).visible.get(key("A", "waiting")).state,
     "Approval",
   );
 });
@@ -106,7 +106,7 @@ test("layout has no overlaps, even with repeated ids on different machines and a
         i % 48 === 0 ? "1" : i % 3 === 0 ? null : String((i % 48) - 1),
     },
   }));
-  const { cards, paths } = layout(filterGraph(load(rows), "live", ""));
+  const { cards, paths } = layout(filterGraph(load(rows), "home", ""));
   assert.equal(cards.length, 96);
   for (const [i, a] of cards.entries())
     for (const b of cards.slice(i + 1))
@@ -154,7 +154,7 @@ test("finished threads with news stay in Live until read, as in T3's sidebar", (
     // Old news from last week still counts until it's read.
     { id: "old", s: "ready", updatedAt: at(9 * 1440), lastVisitedAt: at(9 * 1441), latestRun: { status: "completed", completedAt: at(9 * 1440) } },
   ]);
-  const shown = [...filterGraph(d, "live", "", now).visible.keys()].map((k) => JSON.parse(k)[1]);
+  const shown = [...filterGraph(d, "home", "", now).visible.keys()].map((k) => JSON.parse(k)[1]);
   assert.deepEqual(shown.sort(), ["failed", "new", "old"]);
   assert.equal(d.nodes.get(key("A", "settled")).unread, true, "still Done and unread where it shows");
   const n = d.nodes.get(key("A", "new"));
@@ -167,16 +167,16 @@ test("cards keep their slot when a thread asks a question or finishes with news"
   const rows = ["one", "two", "three"].map((id, i) => ({ id, latestRun: { status: "running", startedAt: at(10 - i) } }));
   const slots = new Map();
   const ids = (g) => g.groups[0].roots.map((n) => JSON.parse(n.id)[1]);
-  assert.deepEqual(ids(filterGraph(load(rows), "live", "", now, "", new Set(), slots)), ["one", "two", "three"]);
+  assert.deepEqual(ids(filterGraph(load(rows), "home", "", now, "", new Set(), slots)), ["one", "two", "three"]);
   // "one" finishes with news and "three" asks a question. Neither moves.
   rows[0] = { ...rows[0], s: "ready", lastVisitedAt: at(30), latestRun: { status: "completed", completedAt: at(1) } };
   rows[2] = { ...rows[2], s: "input", hasPendingUserInput: true };
-  assert.deepEqual(ids(filterGraph(load(rows), "live", "", now, "", new Set(), slots)), ["one", "two", "three"]);
+  assert.deepEqual(ids(filterGraph(load(rows), "home", "", now, "", new Set(), slots)), ["one", "two", "three"]);
   // A newcomer joins after the cards already on the board.
   rows.push({ id: "four", s: "input", hasPendingUserInput: true });
-  assert.deepEqual(ids(filterGraph(load(rows), "live", "", now, "", new Set(), slots)), ["one", "two", "three", "four"]);
+  assert.deepEqual(ids(filterGraph(load(rows), "home", "", now, "", new Set(), slots)), ["one", "two", "three", "four"]);
   // Without remembered slots the status order applies: questions first.
-  assert.deepEqual(ids(filterGraph(load(rows), "live", "", now)).slice(0, 2).sort(), ["four", "three"]);
+  assert.deepEqual(ids(filterGraph(load(rows), "home", "", now)).slice(0, 2).sort(), ["four", "three"]);
 });
 test("every open thread is on the board until settled, and hidden ones wait with their subagents", () => {
   const at = (m) => new Date(now - m * 60000).toISOString();
@@ -190,11 +190,11 @@ test("every open thread is on the board until settled, and hidden ones wait with
   const ids = (g) => [...g.visible.keys()].map((k) => JSON.parse(k)[1]).sort();
   const hidden = new Set([key("A", "tucked"), key("A", "pinned")]);
   assert.deepEqual(
-    ids(filterGraph(d, "live", "", now, "", new Set([key("A", "pinned")]), new Map(), hidden)),
+    ids(filterGraph(d, "home", "", now, "", new Set([key("A", "pinned")]), new Map(), hidden)),
     ["open", "pinned"],
     "a running subagent of a hidden thread stays tucked away too",
   );
-  assert.deepEqual(ids(filterGraph(d, "live", "", now)), ["child", "open", "pinned", "tucked"]);
+  assert.deepEqual(ids(filterGraph(d, "home", "", now)), ["child", "open", "pinned", "tucked"]);
 });
 test("subagents, side chats and workflow steps only come along while they're busy or have news", () => {
   const at = (m) => new Date(now - m * 60000).toISOString();
@@ -206,6 +206,22 @@ test("subagents, side chats and workflow steps only come along while they're bus
     { id: "side", ...done, lineage: { parentThreadId: "parent", sideChat: true } },
     { id: "busy", lineage: { parentThreadId: "parent", workflowStep: true } },
   ]);
-  const shown = [...filterGraph(d, "live", "", now).visible.keys()].map((k) => JSON.parse(k)[1]).sort();
+  const shown = [...filterGraph(d, "home", "", now).visible.keys()].map((k) => JSON.parse(k)[1]).sort();
   assert.deepEqual(shown, ["busy", "parent"]);
+});
+test("Live shows only what is running or waiting on you; Home keeps open threads", () => {
+  const at = (m) => new Date(now - m * 60000).toISOString();
+  const done = { s: "ready", lastVisitedAt: at(1), latestRun: { status: "completed", completedAt: at(5) } };
+  const d = load([
+    { id: "run" },
+    { id: "ask", s: "input", hasPendingUserInput: true },
+    { id: "open", ...done },
+    { id: "news", s: "ready", lastVisitedAt: at(30), latestRun: { status: "completed", completedAt: at(5) } },
+    { id: "pinned", ...done },
+  ]);
+  const ids = (g) => [...g.visible.keys()].map((k) => JSON.parse(k)[1]).sort();
+  assert.deepEqual(ids(filterGraph(d, "live", "", now)), ["ask", "run"]);
+  assert.deepEqual(ids(filterGraph(d, "home", "", now)), ["ask", "news", "open", "pinned", "run"]);
+  // A card Fleet holds on screen (an open quick view) still shows.
+  assert.deepEqual(ids(filterGraph(d, "live", "", now, "", new Set([key("A", "open")]))), ["ask", "open", "run"]);
 });

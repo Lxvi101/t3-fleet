@@ -66,7 +66,7 @@ try {
         .readFileSync(path.join(__dirname, "install.sh"), "utf8")
         .match(/^version=\$\{FLEET_VERSION:-(v[\w.-]+)\}$/m)?.[1] || "";
   } catch {}
-  const { entry, revisedEntry, revisedMain } = require("./bridge.cjs")(
+  const { chatFiles, importMap, entry, revisedEntry, revisedMain } = require("./bridge.cjs")(
     stage,
     revision,
     html,
@@ -75,6 +75,7 @@ try {
   // Every local module Fleet imports. The check below fails the build if an
   // import is missing here, instead of shipping a frontend that can't load.
   const modules = [
+    "inlineChat",
     "graph",
     "canvas",
     "panels",
@@ -107,10 +108,18 @@ try {
       content.replace(local, '"./$1-' + revision + '.js"'),
     );
   }
+  if (!html.includes("<head>")) throw Error("T3 index.html has no <head> for the import map");
   fs.writeFileSync(path.join(stage, marker), version + "\n");
   fs.writeFileSync(
     path.join(stage, "index.html"),
-    html.replaceAll(entry, revisedEntry).replace(
+    html
+      .replaceAll(entry, revisedEntry)
+      // Before any module or modulepreload, so every import resolves through it.
+      .replace(
+        /<head>/,
+        `<head>\n    <script type="importmap">${importMap}</script>`,
+      )
+      .replace(
       "</head>",
       `
     <link rel="stylesheet" href="/board-${revision}.css">
@@ -121,6 +130,7 @@ try {
   for (const name of [
     "assets/" + revisedEntry,
     "assets/" + revisedMain,
+    ...chatFiles.map((name) => "assets/" + name),
     "board-" + revision + ".js",
     ...modules.map((id) => id + "-" + revision + ".js"),
   ]) {

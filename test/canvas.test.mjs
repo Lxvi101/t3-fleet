@@ -39,7 +39,7 @@ function fixture(state) {
   return arrange(
     filterGraph(
       { hosts: [{ id: "a" }], nodes },
-      "live",
+      "home",
       "",
       Date.now(),
       "",
@@ -197,7 +197,7 @@ test("automatic project frames wrap, avoid dragged frames and keep their cards i
     ]),
   );
   const v = arrange(
-    filterGraph({ hosts: [{ id: "a" }], nodes }, "live", ""),
+    filterGraph({ hosts: [{ id: "a" }], nodes }, "home", ""),
     s,
     nodes,
   );
@@ -241,7 +241,7 @@ test("project mode keeps machine hubs and frames each machine's projects below i
     node("b", "4", "web"),
   ]);
   const v = arrange(
-    filterGraph({ hosts: [{ id: "a" }, { id: "b" }], nodes }, "live", ""),
+    filterGraph({ hosts: [{ id: "a" }, { id: "b" }], nodes }, "home", ""),
     s,
     nodes,
   );
@@ -264,7 +264,7 @@ test("project mode keeps machine hubs and frames each machine's projects below i
   const before = v.cards.map((n) => [n.id, n.x, n.y]);
   s.tiles.t = { id: "t", type: "shell", x: v.cards[0].x, y: v.cards[0].y, w: 580, h: 360 };
   const after = arrange(
-    filterGraph({ hosts: [{ id: "a" }, { id: "b" }], nodes }, "live", ""),
+    filterGraph({ hosts: [{ id: "a" }, { id: "b" }], nodes }, "home", ""),
     s,
     nodes,
   );
@@ -279,7 +279,7 @@ test("scratch threads sit loose under their machine, without a frame", () => {
     [key("a", "1"), { id: key("a", "1"), env: "a", projectKey: key("a", "web"), project: "Web", title: "1", state: "Running" }],
     [key("a", "2"), { id: key("a", "2"), env: "a", projectKey: key("a", "s"), project: "", title: "2", state: "Running" }],
   ]);
-  const v = arrange(filterGraph({ hosts: [{ id: "a" }], nodes }, "live", ""), s, nodes);
+  const v = arrange(filterGraph({ hosts: [{ id: "a" }], nodes }, "home", ""), s, nodes);
   assert.deepEqual(v.frames.map((f) => f.name), ["Web"]);
   const loose = v.cards.find((n) => n.title === "2"),
     framed = v.frames[0];
@@ -297,7 +297,7 @@ test("project frames hug their cards and ignore spots saved in another frame", (
   s.projects = true;
   const id = key("a", "1");
   const nodes = new Map([[id, { id, env: "a", projectKey: key("a", "web"), project: "Web", title: "1", state: "Running" }]]);
-  const view = () => arrange(filterGraph({ hosts: [{ id: "a" }], nodes }, "live", ""), s, nodes);
+  const view = () => arrange(filterGraph({ hosts: [{ id: "a" }], nodes }, "home", ""), s, nodes);
   const auto = view(),
     autoCard = auto.cards[0];
   // A spot without a frame record (or from another frame) is ignored.
@@ -323,7 +323,7 @@ test("a dropped thread keeps no slot in the automatic layout, so nothing else mo
   ];
   const nodes = new Map(["1", "2", "3"].map((i) => node(i)));
   const view = (s, list = nodes) =>
-    arrange(filterGraph({ hosts: [{ id: "a" }], nodes: list }, "live", ""), s, list);
+    arrange(filterGraph({ hosts: [{ id: "a" }], nodes: list }, "home", ""), s, list);
   const spots = (v, ids) =>
     v.cards.filter((n) => ids.includes(n.title)).map((n) => [n.title, n.x, n.y]);
   for (const projects of [false, true]) {
@@ -356,7 +356,7 @@ test("a frame dropped at a spot keeps other frames still and its subagents follo
     [key("a", "1"), { id: key("a", "1"), env: "a", projectKey: key("a", "web"), project: "Web", title: "1", state: "Running" }],
     [key("a", "2"), { id: key("a", "2"), env: "a", projectKey: key("a", "api"), project: "Api", title: "2", state: "Running" }],
   ]);
-  const view = (list) => arrange(filterGraph({ hosts: [{ id: "a" }], nodes: list }, "live", ""), s, list);
+  const view = (list) => arrange(filterGraph({ hosts: [{ id: "a" }], nodes: list }, "home", ""), s, list);
   const frames = (v) => v.frames.filter((f) => f.id !== key("a", "new")).map((f) => [f.id, f.x, f.y]);
   const before = frames(view(nodes));
   const more = new Map([
@@ -387,7 +387,7 @@ test("folding a frame keeps its title bar where it was", () => {
   const id = key("a", "1"),
     frame = key("a", "web");
   const nodes = new Map([[id, { id, env: "a", projectKey: frame, project: "Web", title: "1", state: "Running" }]]);
-  const view = () => arrange(filterGraph({ hosts: [{ id: "a" }], nodes }, "live", ""), s, nodes);
+  const view = () => arrange(filterGraph({ hosts: [{ id: "a" }], nodes }, "home", ""), s, nodes);
   // The card was dragged far from where the frame started.
   s.frames[frame] = { x: 0, y: 200 };
   s.grouped[id] = { x: 900, y: 700, w: 304, h: 184, frame };
@@ -410,7 +410,7 @@ test("a terminal added to a project stays in its frame and folds with it", () =>
   const id = key("a", "1"),
     frame = key("a", "web");
   const nodes = new Map([[id, { id, env: "a", projectKey: frame, project: "Web", title: "1", state: "Running" }]]);
-  const view = () => arrange(filterGraph({ hosts: [{ id: "a" }], nodes }, "live", ""), s, nodes);
+  const view = () => arrange(filterGraph({ hosts: [{ id: "a" }], nodes }, "home", ""), s, nodes);
   s.frames[frame] = { x: 100, y: 300 };
   s.tiles.t = { id: "t", type: "shell", frame, x: 400, y: 80, w: 580, h: 360, last: { x: 500, y: 380 } };
   let v = view(),

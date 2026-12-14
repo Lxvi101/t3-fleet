@@ -184,6 +184,7 @@ export function followTheme(el, onChange) {
       } catch {
         continue;
       }
+      if (rules[0]?.end === ".fleet-chat") rules = rules[0].cssRules;
       if ([...rules].some((r) => r.selectorText?.startsWith("#t3-fleet"))) return rules;
     }
     return null;
@@ -194,7 +195,7 @@ export function followTheme(el, onChange) {
     if (!rules) return;
     const style = document.createElement("style");
     style.dataset.fleetTheme = "light";
-    style.textContent = lightCss(rules);
+    style.textContent = `@scope (:root) to (.fleet-chat) { ${lightCss(rules)} }`;
     document.head.append(style);
     injected = true;
   }
