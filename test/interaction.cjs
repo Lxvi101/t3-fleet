@@ -2,7 +2,7 @@ const { chromium } = require("playwright-core");
 const path = require("path"),
   assert = require("node:assert/strict");
 const src = path.resolve(__dirname, "..");
-const shell = `<html><head><meta charset='utf-8'><link rel="stylesheet" href="/fleet.css"></head><body>
+const shell = `<html class="dark"><head><meta charset='utf-8'><link rel="stylesheet" href="/fleet.css"></head><body>
 <div id="root"><main data-slot="sidebar-inset" style="position:fixed;left:240px;top:0;right:0;bottom:0;background:#222;color:#eee"><p>Thread view</p><textarea aria-label="Composer"></textarea></main><div data-sidebar="footer"><ul data-sidebar="menu"><li><button data-sidebar="menu-button" data-size="icon">Settings</button></li><li class="ml-auto"></li></ul></div></div>
 <script type="module">
 import {install} from "./fleet.js";
@@ -17,7 +17,7 @@ hosts.push({environmentId:'C',environmentLabel:'Idle server',connectionState:'co
 const load=window.load={_tag:'Success',timestamp:Date.now(),value:{cpuCount:10,cpuUtilization:0.36,totalMemoryBytes:16*2**30,availableMemoryBytes:7*2**30}};
 rows[2].hasPendingUserInput=true;
 const tabs=window.tabs={'A:0':{sessions:{one:{title:"Docs",tabId:"one",runtime:"server"},two:{title:"Home",tabId:"two",runtime:"server"}},activeTabId:"two"}};
-const devices={devices:[{hostId:"mac",id:"phone",platform:"ios",name:"Test phone"}],hosts:[],sessions:[{threadId:"0",hostId:"mac",deviceId:"phone"}]};
+const devices={devices:[{hostId:"mac",id:"phone",platform:"ios",name:"Test phone"},{hostId:"mac",id:"pad",platform:"ios",name:"Test iPad",booted:true},{hostId:"mac",id:"off",platform:"ios",name:"Shut down sim",booted:false}],hosts:[],sessions:[{threadId:"0",hostId:"mac",deviceId:"phone"}]};
 window.feeds=0;
 window.reports=[];
 const aggregateUsage=rows=>{
@@ -25,11 +25,13 @@ const aggregateUsage=rows=>{
   const model={provider:"Codex",model:"gpt-6.3-astra",costUsd:7.25*n,totalTokens:1200000*n,records:n,unpricedRecords:0};
   return {...model,providers:[model],models:[model],uncachedInputTokens:250000*n,cachedInputTokens:800000*n,cacheCreationTokens:0,outputTokens:150000*n,reasoningTokens:16000*n,sessions:8*n,costQuality:{unpricedShare:0},contractMismatches:[],duplicateSources:rows.slice(1)};
 };
-window.calls=[];window.attached=[];window.sessionCount=0;window.forwards=[];window.desktopBridge={preview:{sharesLoopback:async e=>e==='A',listPortForwards:async()=>[],forwardPort:async(e,p)=>{window.forwards.push([e,p]);return {environmentId:e,remotePort:p,localPort:p+1000}}}};
+window.calls=[];window.shellCloses=()=>calls.filter(([op,a])=>op==="close"&&!a.input.terminalId.startsWith("fleet-probe")).length;window.attached=[];window.probe={value:{output:{chunks:[],nextOffset:0}}};window.updateOut={value:{output:{chunks:[],nextOffset:0}}};window.sessionCount=0;window.forwards=[];window.desktopBridge={preview:{sharesLoopback:async e=>e==='A',listPortForwards:async()=>[],forwardPort:async(e,p)=>{window.forwards.push([e,p]);return {environmentId:e,remotePort:p,localPort:p+1000}}}};
 const shellAtom={_tag:"Success",value:{status:"running",output:{chunks:[{startOffset:0,data:"fleet$ "}],nextOffset:7}}};
 install({
-  terminal:{attach:({environmentId,input})=>{attached.push({environmentId,...input});return shellAtom},write:"write",resize:"resize",close:"close",open:"open",observe:()=>({})},
-  run:(store,op,args)=>{calls.push([op,args]);return new Promise(r=>setTimeout(()=>{if(op==="write")arrived.push(args.input.data);r({_tag:"Success",value:{}})},op==="write"?Math.random()*25:0))},
+  terminal:{attach:({environmentId,input})=>{attached.push({environmentId,...input});return shellAtom},write:"write",resize:"resize",close:"close",open:"open",observe:({input})=>input.terminalId.startsWith("fleet-probe")?window.probe:input.terminalId.startsWith("fleet-update")?window.updateOut:({})},
+  fleetVersion:"v1.0.0",
+  threadCommands:{startTurn:"startTurn",settle:"settle"},
+  run:(store,op,args)=>{calls.push([op,args]);if(op==="settle"){const r=rows.find(r=>r.id===args.input.threadId);if(r)r.settledAt=new Date().toISOString();setTimeout(()=>notify.forEach(f=>f()),30)}return new Promise(r=>setTimeout(()=>{if(op==="write")arrived.push(args.input.data);r({_tag:"Success",value:op==="open"?{pid:4242}:{}})},op==="write"?Math.random()*25:0))},
   loadTerminal:async()=>({theme:()=>({}),renderer:{create:async(el,o)=>{
     const out=document.createElement("pre"),input=document.createElement("textarea");
     input.setAttribute("aria-label","Terminal input");el.append(out,input);
@@ -38,13 +40,13 @@ install({
   }}}),
   previews:()=>tabs,runtimeId:(ref,epoch,id)=>id,
   devices:{state:()=>({_tag:"Success",value:devices})},deviceAccess:async()=>({}),
-  loadDevice:async()=>({fleetStream:()=>{const canvas=document.createElement("canvas");canvas.width=100;canvas.height=200;window.touches=[];window.keys=[];return {canvas,state:{hasFrame:true,input:{connected:true}},stream:{sendTouch:(t,x,y)=>window.touches.push([t,+x.toFixed(2),+y.toFixed(2)]),sendKey:(e,t)=>window.keys.push([e.key,t])}}}}),
+  loadDevice:async()=>({fleetStream:(a)=>{(window.streams||=[]).push(a.deviceId);const canvas=document.createElement("canvas");canvas.width=100;canvas.height=200;window.touches=[];window.keys=[];return {canvas,state:{hasFrame:true,input:{connected:true}},stream:{sendTouch:(t,x,y)=>window.touches.push([t,+x.toFixed(2),+y.toFixed(2)]),sendKey:(e,t)=>window.keys.push([e.key,t])}}}}),
   loadBrowser:async()=>({access:async()=>({}),painter:(canvas,ready)=>({paint:ready,stop:()=>{}}),
     connect:(input,handlers)=>{window.feed=input;window.feeds++;handlers.onFrame();return {stop:()=>window.feeds--}}}),
   aggregateUsage,
   newThread:(ref,o)=>{window.started=ref;window.startOptions=o;return Promise.resolve({draftId:'d1',threadId:'new'+(++window.sessionCount)})},
   scratch:async env=>({environmentId:env,id:'scratch-'+env}),
-store:{get:a=>a,subscribe:(a,fn)=>{const listener=()=>fn();notify.add(listener);return ()=>notify.delete(listener)}},projects:{projectsAtom:[{environmentId:'A',id:0,title:'T3 Code',workspaceRoot:'/example'},...Array.from({length:10},(_,i)=>({environmentId:'B',id:'r'+i,title:'Repo '+(i+1),workspaceRoot:'/srv/repo-'+(i+1)}))]},machines:{environmentsAtom:hosts},threads:{visibleThreadShellsAtom:rows},config:{usageSummary:q=>{reports.push(q);return q.environmentId==="C"?{_tag:"Failure"}:{_tag:"Success",value:{sources:[{status:"ok"}]}}},liveHostResources:()=>load,configValueAtom:()=>({settings:{enableDeviceSupport:true},providers:[{instanceId:'Codex',usageLimits:{windows:[{label:'Weekly',usedPercent:35}]}}]})},git:{status:()=>({_tag:'Success',value:{refName:'main',pr:{number:125,state:'open',title:'Feature'},workingTree:{files:[{path:'src/board.ts',insertions:9,deletions:1}],insertions:9,deletions:1}}})},detail:{threadAtom:({threadId})=>threadId==='6'?{projection:{providerThreads:[],visibleTurnItems:[{item:{type:'user_message',text:'Add step images to the recipe details page and keep the layout tidy on small screens.'}},...Array.from({length:3},(_,i)=>({item:{type:'assistant_message',text:'Update '+(i+1)+': '+'The isolated check caught a few changes that landed in the wrong place while I was separating the files. '.repeat(3)}}))]}}:({projection:{providerThreads:[{id:threadId,contextUsage:{usedTokens:24000,maxTokens:128000}}],visibleTurnItems:[{item:{type:'command_execution',input:'echo '+threadId,output:'output for '+threadId}}]}})},status:t=>t.hasPendingUserInput?'input':t.id==='3'?'limited':(['6','7','8','9'].includes(t.id)||t.idle)?'idle':'working',router:{state:{location:{href:'/start'}},navigate:r=>{navs.push(r);if(r.params)window.destination=r.params}}});
+store:{get:a=>a,subscribe:(a,fn)=>{const listener=()=>fn();notify.add(listener);return ()=>notify.delete(listener)}},projects:{projectsAtom:[{environmentId:'A',id:0,title:'T3 Code',workspaceRoot:'/example'},...Array.from({length:10},(_,i)=>({environmentId:'B',id:'r'+i,title:'Repo '+(i+1),workspaceRoot:'/srv/repo-'+(i+1)}))]},machines:{environmentsAtom:hosts},threads:{visibleThreadShellsAtom:rows},config:{usageSummary:q=>{reports.push(q);return q.environmentId==="C"?{_tag:"Failure"}:{_tag:"Success",value:{sources:[{status:"ok"}]}}},liveHostResources:()=>load,configValueAtom:()=>({settings:{enableDeviceSupport:true},environment:{platform:{os:'darwin'}},providers:[{instanceId:'Codex',displayName:'Codex',enabled:true,isAvailable:true,status:'ready',models:[{slug:'gpt-6.3-astra',name:'GPT 6.3 Astra',isDefault:true},{slug:'gpt-6.3-mini',name:'GPT 6.3 Mini'}],usageLimits:{windows:[{label:'Weekly',usedPercent:35}]}},{instanceId:'claudeAgent',displayName:'Claude',enabled:true,isAvailable:true,status:'ready',models:[{slug:'claude-opus-5-5',name:'Opus 5.5'}]},{instanceId:'off',displayName:'Off',enabled:false,models:[{slug:'x'}]}]})},git:{status:()=>({_tag:'Success',value:{refName:'main',pr:{number:125,state:'open',title:'Feature'},workingTree:{files:[{path:'src/board.ts',insertions:9,deletions:1}],insertions:9,deletions:1}}})},detail:{threadAtom:({threadId})=>threadId==='6'?{projection:{providerThreads:[],visibleTurnItems:[{item:{type:'user_message',text:'Add step images to the recipe details page and keep the layout tidy on small screens.'}},...Array.from({length:3},(_,i)=>({item:{type:'assistant_message',text:'Update '+(i+1)+': '+'The isolated check caught a few changes that landed in the wrong place while I was separating the files. '.repeat(3)}}))]}}:({projection:{providerThreads:[{id:threadId,contextUsage:{usedTokens:24000,maxTokens:128000}}],visibleTurnItems:[{item:{type:'command_execution',input:'echo '+threadId,output:'output for '+threadId+(threadId==='3'?'\\n  ➜  Local:   http://localhost:5180/':'')}}]}})},status:t=>t.hasPendingUserInput?'input':t.id==='3'?'limited':(['6','7','8','9'].includes(t.id)||t.idle)?'idle':'working',router:{state:{location:{href:'/start'}},navigate:r=>{navs.push(r);if(r.params)window.destination=r.params}}});
 window.rows=rows;
 </script></body></html>`;
 (async () => {
@@ -66,18 +68,39 @@ window.rows=rows;
         ? r.fulfill({ contentType: "text/html", body: shell })
         : r.fulfill({ path: path.join(src, p) });
     });
+    await page.route("https://api.github.com/**", (r) =>
+      r.fulfill({ contentType: "application/json", body: JSON.stringify({ tag_name: "v1.2.0", html_url: "https://example.test/release" }) }),
+    );
     await page.goto("https://desktop.test/");
+    // "Write release notes" is open but was hidden from the canvas before.
+    await page.evaluate(() => localStorage.setItem("fleet.canvas.v1", JSON.stringify({ layout: 2, hidden: { '["A","6"]': true } })));
     await page.getByLabel("Fleet", { exact: true }).click();
     await page.locator(".node").first().waitFor();
 
+    // Grid follows T3's appearance: light when T3 is light, dark when dark.
+    const look = () =>
+      page.evaluate(() => {
+        const d = document.querySelector("#t3-fleet"), n = document.querySelector(".node");
+        return [d.dataset.theme, getComputedStyle(d).backgroundColor, getComputedStyle(n).color];
+      });
+    const darkLook = await look();
+    assert.equal(darkLook[0], "dark");
+    await page.evaluate(() => document.documentElement.classList.remove("dark"));
+    await page.waitForFunction(() => document.querySelector("#t3-fleet").dataset.theme === "light");
+    const lightLook = await look();
+    const lum = (c) => c.match(/\d+/g).slice(0, 3).reduce((a, b) => a + +b, 0) / 3;
+    assert.ok(lum(lightLook[1]) > 220, "light canvas: " + lightLook[1]);
+    assert.ok(lum(lightLook[2]) < 60, "dark text on cards: " + lightLook[2]);
+    if (process.env.FLEET_SCREENSHOTS) await page.screenshot({ path: "light.png" });
+    await page.evaluate(() => document.documentElement.classList.add("dark"));
+    await page.waitForFunction(() => document.querySelector("#t3-fleet").dataset.theme === "dark");
+    assert.deepEqual(await look(), darkLook);
     assert.equal(await page.locator(".node").count(), 6);
     await page.getByLabel("Filter by machine").selectOption("A");
     assert.equal(await page.locator(".node").count(), 3);
     await page.getByLabel("Filter by machine").selectOption("");
     assert.equal(await page.locator(".empty").isVisible(), false);
-    await page.locator("input").fill("Compare spacing");
-    assert.equal(await page.locator(".node").count(), 2);
-    await page.locator("input").fill("");
+    assert.equal(await page.getByPlaceholder("Find a thread").count(), 0, "no thread search on the canvas");
     await page.evaluate(() => {
       rows[2].title = "Review sync changes";
       notify.forEach((f) => f());
@@ -147,6 +170,17 @@ window.rows=rows;
     await page.getByLabel("Close panel").click();
     await root.getByLabel(/View device/).click();
     await page.locator(".screen canvas").waitFor();
+    // The picker also offers other simulators running on that machine.
+    const pick = page.locator(".pop").getByLabel("Device");
+    assert.deepEqual(
+      await pick.locator("optgroup").evaluateAll((gs) => gs.map((g) => [g.label, [...g.children].map((o) => o.textContent)])),
+      [["This thread", ["Test phone"]], ["Also running", ["Test iPad"]]],
+    );
+    await pick.selectOption({ label: "Test iPad" });
+    await page.waitForFunction(() => window.streams.at(-1) === "pad");
+    await pick.selectOption({ label: "Test phone" });
+    await page.waitForFunction(() => window.streams.at(-1) === "phone");
+    await page.locator(".screen canvas").waitFor();
     // Pinning keeps the live view in place on the canvas and moves nothing.
     const cardsAt = () =>
       page.evaluate(() => ({
@@ -194,28 +228,74 @@ window.rows=rows;
     assert.equal(await page.locator(".pop").count(), 0);
     await pinned.getByLabel("Close panel").click();
     assert.equal(await pinned.count(), 0);
-    assert.deepEqual(await cardsAt(), unpinned);
+    // Showing the pinned panel may scroll the view to it. No card moves.
+    assert.deepEqual((await cardsAt()).cards, unpinned.cards);
 
     assert.equal(await page.locator(".hub .host-load").count(), 2);
-    await page.locator(".hub .host-load").first().click();
+    await page.getByLabel("Machine resources").click();
     assert.equal(await page.locator(".host-row").count(), 3);
     await page.locator(".host-row").last().getByText("Idle server").waitFor();
-    await page
-      .getByText("7 GiB available of 16 GiB", { exact: false })
-      .first()
-      .waitFor();
     await page.evaluate(() => {
       window.load.value.cpuUtilization = 0.95;
       notify.forEach((f) => f());
     });
     await page.locator(".host-row .high").first().waitFor();
+    assert.equal(await page.evaluate(() => calls.filter((c) => c[0] === "open").length), 0, "the overview opens no terminal");
     await snap("machines");
+    // One machine up close: what's using its CPU, sampled while it's on view.
+    const firstHub = await page.locator(".hub strong").first().textContent();
+    await page.locator(".hub .host-load").first().click();
+    await page.locator(".machine-title", { hasText: firstHub }).waitFor();
+    await page.getByText("7 GiB available of 16 GiB", { exact: false }).first().waitFor();
+    await page.waitForFunction(() => calls.some((c) => c[0] === "write" && /ps -Ao/.test(c[1].input.data)));
+    await page.evaluate(() => {
+      probe.value.output.chunks.push({ startOffset: 0, data: "FLEET_GPU=41\r\nFLEET_LOAD=6.2\r\nFLEET_PS=812 98.3 1260464 13000:03.45 /Applications/Ardia.app/Contents/Frameworks/Ardia Helper (Renderer).app/Contents/MacOS/Ardia Helper (Renderer)\r\nFLEET_PS=77 4.0 2048 0:02.00 /usr/sbin/mDNSResponder\r\nFLEET_END\r\n" });
+      notify.forEach((f) => f());
+    });
+    await page.locator(".procs li.high", { hasText: "Ardia Helper (Renderer)" }).waitFor();
+    await page.locator(".procs .long", { hasText: "9 days CPU total" }).waitFor();
+    await page.locator(".machines .load-meter", { hasText: "GPU" }).waitFor();
+    // The cleaner: pick a model, edit the prompt in its settings, start it.
+    await page.getByLabel("Provider").selectOption("claudeAgent");
+    assert.equal(await page.getByLabel("Model").inputValue(), "claude-opus-5-5");
+    await page.getByLabel("Cleaner settings").click();
+    const prompt = page.locator(".cleaner textarea");
+    assert.match(await prompt.inputValue(), /^Clean up \{machine\}\./);
+    await prompt.fill("Tidy {machine}, carefully.");
+    await snap("machine");
+    await page.getByRole("button", { name: "Start cleaner" }).click();
+    await page.waitForFunction(() => calls.some((c) => c[0] === "startTurn"));
+    const started = await page.evaluate(() => calls.find((c) => c[0] === "startTurn")[1]);
+    assert.equal(started.environmentId, "A");
+    assert.equal(started.input.message.text, "Tidy " + firstHub + ", carefully.");
+    assert.deepEqual(started.input.modelSelection, { instanceId: "claudeAgent", model: "claude-opus-5-5" });
+    assert.equal(started.input.runtimeMode, "full-access");
+    assert.equal(started.input.bootstrap.createThread.projectId, "scratch-A");
+    assert.equal(started.input.bootstrap.createThread.title, "Clean up " + firstHub);
+    await page.locator(".peek-frame").waitFor();
+    assert.equal(await page.evaluate(() => window.destination.threadId), started.input.threadId);
+    await page.getByLabel("Close quick view").click();
+    await page.locator(".peek-frame").waitFor({ state: "hidden" });
+    // Settings are kept.
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("fleet.canvas.v1")).cleaner.provider), "claudeAgent");
+    await page.getByLabel("All machines").click();
+    await page.locator(".host-row").first().waitFor();
     await page.getByLabel("Close machines").click();
+    await page.waitForFunction(() => calls.some((c) => c[0] === "close" && c[1].input.terminalId.startsWith("fleet-probe")));
     assert.equal(await page.locator(".terminal").count(), 0);
-    await page.locator('[data-action="usage"]').first().click();
+    assert.equal(await page.locator('header [data-action="usage"]').count(), 1);
+    const usageButton = page.getByRole("button", { name: "Usage limits by account" });
+    await usageButton.click();
+    assert.equal(await usageButton.getAttribute("aria-pressed"), "true");
     await page.getByText("65% left").first().waitFor();
+    // Each account shows as a ring in the header, emptied as it's used.
+    // The same unnamed Codex login on three machines reads the same: one ring.
+    // Claude reports nothing yet: one dashed ring.
+    assert.equal(await page.locator("header .rings .fleet-ring").count(), 2);
+    assert.equal(await page.locator("header .rings .unread-limit").count(), 1);
+    assert.match(await page.locator("header .rings span").nth(1).getAttribute("title"), /^Codex · MacBook Pro, Build server, Idle server · 65% left this week/);
     await snap("weekly");
-    await page.getByText("All limits", { exact: true }).click();
+    await page.getByText("By machine", { exact: true }).click();
     await page.getByText("35% used").first().waitFor();
     await page.getByText("Activity", { exact: true }).click();
     await page
@@ -236,9 +316,9 @@ window.rows=rows;
     const layout = () =>
       page.evaluate(() => ({
         board: document.querySelector(".board").style.transform,
-        cards: [...document.querySelectorAll(".node")].map(
-          (n) => n.style.transform + n.style.width + n.style.height,
-        ),
+        cards: [...document.querySelectorAll(".node")]
+          .map((n) => n.style.transform + n.style.width + n.style.height)
+          .sort(),
       }));
     const still = await layout();
     await root.getByLabel("Git changes").click();
@@ -271,10 +351,10 @@ window.rows=rows;
       "Build server",
       "Idle server",
     ]);
-    // Safe triangle: heading diagonally for the submenu across "Fit graph"
-    // keeps it open. Resting on "Fit graph" then switches.
+    // Safe triangle: heading diagonally for the submenu across the next row
+    // keeps it open. Resting on that row then switches.
     const tr = await terminalRow.boundingBox(),
-      fitRow = await page.getByRole("menuitem", { name: "Fit graph" }).boundingBox();
+      fitRow = await page.getByRole("menuitem", { name: "Arrange board" }).boundingBox();
     const left = (await machines.boundingBox()).x < tr.x;
     await page.mouse.move(left ? tr.x + 40 : tr.x + tr.width - 40, tr.y + tr.height / 2);
     await page.mouse.move(
@@ -353,10 +433,12 @@ window.rows=rows;
     await page.getByLabel("Back to T3 Code").click();
     await page.getByLabel("Fleet", { exact: true }).click();
     await term.getByText("fleet$").waitFor();
+    // Reopening returns to the last view you scrolled to.
+    still.board = (await layout()).board;
     const again = await page.evaluate(() => attached.at(-1));
     assert.equal(again.threadId, attach.threadId);
     // Only the Repo 7 terminal ended above. This one was just detached.
-    assert.equal(await page.evaluate(() => calls.filter(([op]) => op === "close").length), 1);
+    assert.equal(await page.evaluate(() => shellCloses()), 1);
 
     // Right-click a card for its actions.
     await root.click({ button: "right", position: { x: 120, y: 60 } });
@@ -371,7 +453,7 @@ window.rows=rows;
     page.once("dialog", (d) => d.accept());
     await term.getByLabel("End terminal").click();
     assert.equal(await term.count(), 0);
-    assert.equal(await page.evaluate(() => calls.filter(([op]) => op === "close").length), 2);
+    assert.equal(await page.evaluate(() => shellCloses()), 2);
     assert.deepEqual(await layout(), still);
     await root.getByLabel("Session output").click();
     await page.getByText("output for 0", { exact: false }).waitFor();
@@ -411,13 +493,24 @@ window.rows=rows;
     );
     const far = page.locator(".node", { hasText: "Index local workspaces" });
     await far.getByLabel("Web preview", { exact: true }).evaluate((b) => b.click());
-    const farAddress = page.getByLabel("Address on Build server");
-    await farAddress.fill("localhost:5180");
-    await farAddress.press("Enter");
+    // Suggested: the address its agent mentioned, marked running once the
+    // machine reports what's listening. Other dev servers there show too.
+    const chipsRow = page.locator(".preview .suggest");
+    await chipsRow.getByText(":5180").waitFor();
+    await page.waitForFunction(() => calls.some((c) => c[0] === "write" && c[1].environmentId === "B" && /lsof -nP -iTCP/.test(c[1].input.data)));
+    await page.evaluate(() => {
+      probe.value.output.chunks = [{ startOffset: 0, data: "FLEET_L=p12\r\nFLEET_L=cnode\r\nFLEET_L=n*:5180\r\nFLEET_L=n127.0.0.1:3000\r\nFLEET_L=crapportd\r\nFLEET_L=n*:49200\r\nFLEET_END\r\n" }];
+      notify.forEach((f) => f());
+    });
+    await chipsRow.locator("button.up", { hasText: ":5180" }).waitFor();
+    assert.deepEqual(await chipsRow.locator("b").allTextContents(), [":5180", ":3000"], "running and mentioned first; system services left out");
+    assert.match(await chipsRow.locator("button").first().textContent(), /node · agent/);
+    await chipsRow.getByText(":5180").click();
     await page.frameLocator("iframe").getByText("Remote page").waitFor();
     assert.deepEqual(await page.evaluate(() => window.forwards), [["B", 5180]]);
     assert.equal(await page.locator("iframe").getAttribute("src"), "http://localhost:6180/");
-    assert.equal(await page.locator(".preview .body small").textContent(), "Build server :5180 → this Mac :6180");
+    assert.equal(await page.locator(".preview .body > small").textContent(), "Build server :5180 → this Mac :6180");
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("fleet.canvas.v1")).recentPreviews[0].env), "B");
     await page.getByLabel("Close panel").click();
     await page.getByTitle("Group by project").click();
     // Projects only adds frames. The machine graph stays.
@@ -442,7 +535,7 @@ window.rows=rows;
     // further: what the drag shows is where everything lands.
     const wires = () =>
       page.evaluate(() =>
-        [...document.querySelectorAll(".wires path")].map((p) => p.getAttribute("d")),
+        [...document.querySelector(".wires").paths],
       );
     const startWires = await wires();
     {
@@ -516,7 +609,7 @@ window.rows=rows;
       rows[3].hasPendingApprovals = true;
       notify.forEach((f) => f());
     });
-    // The shelf lists open threads that aren't on the canvas.
+    // The shelf lists open threads hidden from the canvas.
     const chip = page.locator(".shelf .chip", { hasText: "Write release notes" });
     await chip.waitFor();
     // Only T3's open threads: settled and snoozed ones stay off the shelf.
@@ -547,7 +640,7 @@ window.rows=rows;
     await preview.waitFor({ state: "detached" });
     await page.locator(".shelf-toggle").click();
     assert.equal(await chip.count(), 0);
-    assert.equal(await page.locator(".shelf-toggle span").textContent(), "1 open");
+    assert.equal(await page.locator(".shelf-toggle span").textContent(), "1 hidden");
     await page.locator(".shelf-toggle").click();
     await chip.waitFor();
     // Click: quick view of T3's own thread view, Fleet stays open behind it.
@@ -667,16 +760,43 @@ window.rows=rows;
     assert.equal(await news.count(), 1, "the card stays behind the quick view");
     await page.mouse.click(20, 500);
     await frame.waitFor({ state: "hidden" });
-    await page.locator(".node.leaving", { hasText: "Fresh news" }).waitFor();
+    // Read, it stays on the canvas while it's open, just no longer lit up.
+    await page.waitForFunction(() => ![...document.querySelectorAll(".node.unread")].some((n) => n.textContent.includes("Fresh news")));
+    assert.equal(await news.count(), 1);
+    // Settle: a check, then the card leaves and T3 settles the thread.
+    await news.locator('[data-action="settle"]').evaluate((e) => e.click());
+    await news.locator(".settled-mark").waitFor();
     await news.waitFor({ state: "detached" });
+    assert.deepEqual(await page.evaluate(() => calls.filter((c) => c[0] === "settle").map((c) => c[1])), [{ environmentId: "A", input: { threadId: "news" } }]);
     // The bell itself dismisses without opening the thread.
     const more = page.locator(".node", { hasText: "More news" });
     await more.locator(".notice").evaluate((e) => e.click());
-    await more.waitFor({ state: "detached" });
+    await page.waitForFunction(() => ![...document.querySelectorAll(".node.unread")].some((n) => n.textContent.includes("More news")));
     assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem("fleet.canvas.v1")).seen[JSON.stringify(["A", "news2"])] > 0));
     // Project view: right-click a project's frame to start a session in it.
     await page.getByTitle("Group by project").click();
     const projectFrame = page.locator(".frame", { hasText: "T3 Code" });
+    // A project's name opens its explorer: where it lives, what's
+    // uncommitted there and which sessions work in it. Nothing to commit here.
+    await projectFrame.locator(".bar strong").click();
+    const explorer = page.locator(".explorer");
+    await explorer.locator(".explorer-title", { hasText: "T3 Code" }).waitFor();
+    const place = explorer.locator(".ex-place").first();
+    await place.getByText("1 uncommitted file").waitFor();
+    assert.match(await place.locator(".ex-head small").textContent(), /MacBook Pro · Project folder · main/);
+    assert.ok((await place.locator(".ex-session").count()) >= 2, "the sessions working in that folder");
+    assert.equal(await explorer.getByRole("button", { name: /commit|push/i }).count(), 0);
+    await place.locator("summary").click();
+    await place.getByText("src/board.ts").waitFor();
+    await snap("explorer");
+    await page.keyboard.press("Escape");
+    await explorer.waitFor({ state: "hidden" });
+    // So does the project name on a card.
+    await page.locator(".node", { hasText: "Improve the card layout" }).locator(".foot span").click();
+    await explorer.locator(".explorer-title", { hasText: "T3 Code" }).waitFor();
+    assert.equal(await page.locator(".peek-frame").isVisible(), false, "not the quick view");
+    await page.getByLabel("Close project explorer").click();
+    await explorer.waitFor({ state: "hidden" });
     await projectFrame.locator(".bar strong").click({ button: "right" });
     const inProject = page.getByRole("menuitem", { name: "New session in T3 Code" });
     assert.equal(await page.locator(".ctx:not(.sub) button span").first().textContent(), "New session in T3 Code");
@@ -720,8 +840,18 @@ window.rows=rows;
       rows.push({id:'9',title:'Shelf to frame',source:{},environmentId:'B',projectId:'r3',modelSelection:{model:'m'},updatedAt:new Date().toISOString(),latestRun:{status:'completed'},lineage:{}});
       notify.forEach((f) => f());
     });
+    // Every open thread lands on the canvas. Right-click Settle to hide it.
+    const toShelf = page.locator(".node", { hasText: "Shelf to frame" });
+    await toShelf.waitFor();
+    await toShelf.locator('[data-action="settle"]').evaluate((b) => {
+      const r = b.getBoundingClientRect();
+      b.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.x + 4, clientY: r.y + 4 }));
+    });
+    await page.getByRole("menuitem", { name: /Hide from canvas/ }).click();
     const shelfChip = page.locator(".shelf .chip", { hasText: "Shelf to frame" });
     await shelfChip.waitFor();
+    await toShelf.waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("fleet.canvas.v1")).hidden[JSON.stringify(["B", "9"])]), true);
     const projectView = await page.evaluate(() => document.querySelector(".board").style.transform);
     const framesBefore = await page.evaluate(() =>
       [...document.querySelectorAll(".frame")].map((f) => f.style.transform),
@@ -746,6 +876,79 @@ window.rows=rows;
     await page.locator(".frame", { hasText: "Repo 4" }).waitFor();
     await page.getByTitle("Group by project").click();
     console.log("live drag, new session and project drop passed");
+
+    // Right-click a machine: sessions and terminals start on that machine.
+    const mac = page.locator(".hub", { hasText: "MacBook Pro" });
+    await mac.locator("strong").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "New session on MacBook Pro" }).hover();
+    assert.deepEqual(await page.locator(".ctx.sub").first().locator("button span").allTextContents(), ["T3 Code", "Scratch"]);
+    await page.getByRole("menuitem", { name: "Terminal on MacBook Pro" }).hover();
+    assert.deepEqual(await page.locator(".ctx.sub").first().locator("button span").allTextContents(), ["T3 Code", "System root"]);
+    await page.getByRole("menuitem", { name: "Clean up this machine…" }).click();
+    await page.locator(".machine-title", { hasText: "MacBook Pro" }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("cleaner-start")), true);
+    await page.getByLabel("Close machines").click();
+    // Drag a machine: its threads come along, other machines stay.
+    const build = page.locator(".hub", { hasText: "Build server" });
+    const card = page.locator(".node", { hasText: "Improve the card layout" });
+    const [hubAt, cardAt, buildAt] = [await mac.boundingBox(), await card.boundingBox(), await build.boundingBox()];
+    await page.mouse.move(hubAt.x + 60, hubAt.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(hubAt.x + 60 - 120, hubAt.y + 20 + 70, { steps: 8 });
+    await page.mouse.up();
+    const [hubTo, cardTo, buildTo] = [await mac.boundingBox(), await card.boundingBox(), await build.boundingBox()];
+    for (const [a, b] of [[hubAt, hubTo], [cardAt, cardTo]]) {
+      assert.ok(Math.abs(b.x - a.x + 120) < 3 && Math.abs(b.y - a.y - 70) < 3, "moves with the pointer");
+    }
+    assert.deepEqual(buildTo, buildAt, "the other machine stays");
+    assert.equal(await page.locator(".machines").isVisible(), false, "a drag isn't a click");
+    assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem("fleet.canvas.v1")).hubs.A));
+    // A click opens it.
+    await mac.locator("strong").click();
+    await page.locator(".machine-title", { hasText: "MacBook Pro" }).waitFor();
+    await page.getByLabel("Close machines").click();
+    // Arrange board: everything placed by hand goes back to the automatic
+    // layout, and Undo puts it back.
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("fleet.canvas.v1")));
+    assert.ok((await saved()).hubs.A);
+    await page.evaluate(() => {
+      const board = document.querySelector(".board");
+      board.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 860 }));
+    });
+    await page.getByRole("menuitem", { name: /Arrange board/ }).click();
+    const toast = page.locator("#t3-fleet > .notice");
+    await toast.getByText("Board arranged.").waitFor();
+    assert.deepEqual((await saved()).hubs, {});
+    assert.deepEqual((await saved()).positions, {});
+    const arranged = await mac.boundingBox(), arrangedCard = await card.boundingBox();
+    assert.ok(
+      arrangedCard.y > arranged.y + arranged.height &&
+        arrangedCard.x < arranged.x + arranged.width &&
+        arrangedCard.x + arrangedCard.width > arranged.x,
+      "the machine's threads sit under it again",
+    );
+    await toast.getByRole("button", { name: "Undo" }).click();
+    await page.waitForFunction(() => !!JSON.parse(localStorage.getItem("fleet.canvas.v1")).hubs.A);
+
+    // A newer release: one click runs the install command on this Mac.
+    const update = page.locator("header .update");
+    await update.getByText("Update to v1.2.0").click();
+    await page.waitForFunction(() => calls.some((c) => c[0] === "write" && c[1].input.terminalId.startsWith("fleet-update")));
+    const sent = await page.evaluate(() => calls.find((c) => c[0] === "write" && c[1].input.terminalId.startsWith("fleet-update"))[1]);
+    assert.equal(sent.environmentId, "A", "runs on the machine that is this Mac");
+    assert.match(sent.input.data, /releases\/latest\/download\/install\.sh \| sh; echo FLEET_""DONE=\$\?/);
+    await page.evaluate(() => {
+      updateOut.value.output.chunks.push({ startOffset: 0, data: "==> Building Fleet into T3 Code's frontend folder\r\n" });
+      notify.forEach((f) => f());
+    });
+    await update.getByText("Building Fleet…").waitFor();
+    assert.equal(await update.isDisabled(), true);
+    await page.evaluate(() => {
+      updateOut.value.output.chunks.push({ startOffset: 99, data: "FLEET_DONE=0\r\n" });
+      notify.forEach((f) => f());
+    });
+    await update.getByText("Updated · Reload").waitFor();
+    await page.waitForFunction(() => calls.some((c) => c[0] === "close" && c[1].input.terminalId.startsWith("fleet-update")));
 
     await page.locator(".summary button").click();
     await page.locator(".requests").getByText("Index local workspaces").click();

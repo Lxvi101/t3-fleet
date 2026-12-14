@@ -119,6 +119,48 @@
   font-weight: 600;
   margin-right: 12px;
 }
+/* A newer release: one click installs it. */
+#t3-fleet header .update {
+  flex: none;
+  width: auto;
+  height: 30px;
+  margin-right: 10px;
+  padding: 0 11px 0 10px;
+  font-size: 12px;
+  font-weight: 560;
+  color: #ffc2aa;
+  background: #ff835917;
+  border: 1px solid #ff83593d;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+#t3-fleet header .update[hidden] {
+  display: none;
+}
+#t3-fleet header .update:hover {
+  color: white;
+  background: #ff835929;
+}
+#t3-fleet header .update i {
+  background: var(--hot);
+  box-shadow: 0 0 8px #ff8957aa;
+}
+#t3-fleet header .update.busy {
+  cursor: progress;
+}
+#t3-fleet header .update.busy i {
+  animation: fleet-update-pulse 1s ease-in-out infinite alternate;
+}
+@keyframes fleet-update-pulse {
+  to {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #t3-fleet header .update.busy i {
+    animation: none;
+  }
+}
 #t3-fleet header button,
 #t3-fleet label,
 #t3-fleet .scope {
@@ -286,28 +328,14 @@
 #t3-fleet [data-color="3"] {
   --tone: #f7b478;
 }
-#t3-fleet .wires {
-  overflow: visible;
-  pointer-events: none;
+/* Wires, and cards drawn instead of shown on large boards. Fleet sizes and
+   places both canvases to cover the window; lod.js draws them. */
+#t3-fleet :is(.wires, .sketch) {
   position: absolute;
-  inset: 0;
-  width: 1px;
-  height: 1px;
-}
-#t3-fleet .wires path {
-  stroke: var(--tone);
-  stroke-opacity: 0.32;
-  stroke-width: 1.55;
-  fill: none;
-  stroke-linecap: round;
-}
-#t3-fleet .wires path.lit {
-  stroke-opacity: 0.62;
-}
-#t3-fleet .wires path.remote {
-  stroke: #ff9c6e;
-  stroke-opacity: 0.85;
-  stroke-dasharray: 4 6;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
 }
 #t3-fleet .hub,
 #t3-fleet .node {
@@ -459,11 +487,50 @@
   background: #8ee3b3;
   color: #0f1a14;
 }
+/* Unread: finished or failed since you last looked. The card lights up in
+   its state's colour until you open it or dismiss the bell. */
 #t3-fleet .node.unread {
-  border-color: color-mix(in srgb, #6fd39c 45%, var(--edge));
+  --news: #6fd39c;
+  border-color: color-mix(in srgb, var(--news) 62%, transparent);
+  background:
+    radial-gradient(
+      120% 80% at 0% 0%,
+      color-mix(in srgb, var(--news) 13%, transparent),
+      transparent 62%
+    ),
+    linear-gradient(120deg, #242624, #1d1e1d);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--news) 22%, transparent),
+    0 0 26px color-mix(in srgb, var(--news) 16%, transparent),
+    0 8px 22px #0003;
 }
 #t3-fleet .node.unread[data-state="Failed"] {
-  border-color: color-mix(in srgb, #ff8284 55%, var(--edge));
+  --news: #ff8284;
+}
+#t3-fleet .node.unread .status i {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--news) 18%, transparent),
+    0 0 9px var(--news);
+}
+#t3-fleet .node .status em {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #0f1a14;
+  background: var(--news, #6fd39c);
+  border-radius: 6px;
+  padding: 1px 6px 1px;
+  margin-left: 1px;
+}
+#t3-fleet .node.unread strong {
+  color: #ffffff;
+}
+/* Read and finished cards step back so the new ones stand out. */
+#t3-fleet .node[data-state="Done"]:not(.unread) strong,
+#t3-fleet .node[data-state="Idle"]:not(.unread) strong {
+  color: #d9dbd7;
 }
 #t3-fleet .node.leaving {
   pointer-events: none;
@@ -917,7 +984,7 @@
   padding: 5px 11px;
   color: var(--tone);
 }
-#t3-fleet .preview .body small {
+#t3-fleet .preview .body > small {
   margin: auto;
   padding: 16px;
   font-size: 13px;
@@ -925,7 +992,7 @@
   max-width: 320px;
   color: var(--muted);
 }
-#t3-fleet .preview .body small.via {
+#t3-fleet .preview .body > small.via {
   margin: 0;
   padding: 0 12px 7px;
   max-width: none;
@@ -933,8 +1000,54 @@
   font-size: 11.5px;
   background: #0002;
 }
-#t3-fleet .preview .body small.error {
+#t3-fleet .preview .body > small.error {
   color: #ff8f8f;
+}
+/* Suggested addresses: running now, mentioned by the agent, used before. */
+#t3-fleet .preview .suggest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 12px 9px;
+  background: #0002;
+}
+#t3-fleet .preview .suggest[hidden] {
+  display: none;
+}
+#t3-fleet .preview .suggest button {
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px 0 8px;
+  font-size: 12px;
+  border-radius: 8px;
+  background: #ffffff0c;
+  border: 1px solid #ffffff14;
+  max-width: 100%;
+}
+#t3-fleet .preview .suggest button:hover {
+  background: #ffffff1a;
+}
+#t3-fleet .preview .suggest i {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  background: #ffffff38;
+}
+#t3-fleet .preview .suggest .up i {
+  background: #6fd39c;
+  box-shadow: 0 0 7px #6fd39caa;
+}
+#t3-fleet .preview .suggest b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #eef0ec;
+}
+#t3-fleet .preview .suggest small {
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 #t3-fleet iframe {
   width: 100%;
@@ -1082,6 +1195,17 @@
   color: #f5d399;
   text-align: center;
 }
+#t3-fleet > .notice button {
+  margin-left: 8px;
+  padding: 3px 10px;
+  font-weight: 600;
+  color: #1a120e;
+  background: #ff9068;
+}
+#t3-fleet > .notice button:hover {
+  color: #1a120e;
+  background: #ffa483;
+}
 @media (max-width: 1040px) {
   #t3-fleet .canvas-tools span {
     display: none;
@@ -1119,10 +1243,19 @@
 #t3-fleet .host-load,
 #t3-fleet .host-meters {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 13px;
   width: 100%;
   grid-column: 1/-1;
+}
+/* Machines can be dragged. A click opens the machine. */
+#t3-fleet .hub {
+  cursor: pointer;
+}
+#t3-fleet .hub.moving {
+  cursor: grabbing;
+  z-index: 3;
 }
 #t3-fleet .host-load {
   border-top: 1px solid #ffffff15;
@@ -1177,6 +1310,177 @@
 #t3-fleet .machines {
   width: min(380px, 94vw);
 }
+/* Project explorer: each place the project lives, what's uncommitted there
+   and which sessions work in it. */
+#t3-fleet .explorer {
+  width: min(400px, 94vw);
+}
+#t3-fleet .explorer-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#t3-fleet .explorer .bar > button {
+  width: 28px;
+  height: 28px;
+}
+#t3-fleet .explorer-report {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px 16px 14px;
+  scrollbar-width: thin;
+}
+#t3-fleet .ex-place {
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  gap: 8px;
+}
+#t3-fleet .ex-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#t3-fleet .ex-head > svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: var(--muted);
+}
+#t3-fleet .ex-head > div {
+  min-width: 0;
+  display: grid;
+}
+#t3-fleet .ex-head strong {
+  font-size: 13.5px;
+  font-weight: 570;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#t3-fleet .ex-head small,
+#t3-fleet .ex-sync,
+#t3-fleet .ex-none,
+#t3-fleet .ex-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+#t3-fleet .ex-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+#t3-fleet .ex-state svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.2;
+}
+#t3-fleet .ex-state.ok {
+  color: #86dcb5;
+}
+#t3-fleet .ex-state.warn {
+  color: #f2c274;
+}
+#t3-fleet .ex-state.off {
+  color: var(--muted);
+  font-weight: 450;
+}
+#t3-fleet .ex-dirty summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+#t3-fleet .ex-dirty summary::-webkit-details-marker {
+  display: none;
+}
+#t3-fleet .ex-dirty summary::after {
+  content: "›";
+  display: inline-block;
+  margin-left: auto;
+  color: var(--muted);
+  transition: rotate 0.15s;
+}
+#t3-fleet .ex-dirty[open] summary::after {
+  rotate: 90deg;
+}
+#t3-fleet .ex-dirty summary b,
+#t3-fleet .ex-dirty .delta b {
+  color: #86dcb5;
+  font-weight: 550;
+  font-size: 11.5px;
+}
+#t3-fleet .ex-dirty summary em,
+#t3-fleet .ex-dirty .delta em {
+  color: #ff9a8a;
+  font-style: normal;
+  font-size: 11.5px;
+}
+#t3-fleet .ex-dirty .delta {
+  font-size: 11.5px;
+  padding: 2px 0 2px 4px;
+}
+#t3-fleet .ex-sessions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#t3-fleet .ex-session {
+  max-width: 100%;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px 0 8px;
+  font-size: 12px;
+  border-radius: 8px;
+  background: #ffffff0c;
+  border: 1px solid #ffffff14;
+}
+#t3-fleet .ex-session:hover {
+  background: #ffffff1a;
+}
+#t3-fleet .ex-session span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#t3-fleet .ex-session small {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+#t3-fleet .ex-session i {
+  flex: none;
+  background: #a2a5a1;
+}
+#t3-fleet .ex-session[data-state="Running"] i {
+  background: #ff9974;
+}
+#t3-fleet .ex-session:is([data-state="Input"], [data-state="Approval"], [data-state="Waiting"]) i {
+  background: #f4ce79;
+}
+#t3-fleet .ex-session[data-state="Done"] i {
+  background: #8dceaa;
+}
+#t3-fleet .ex-session[data-state="Failed"] i {
+  background: #ff8284;
+}
+#t3-fleet .ex-hint {
+  margin: 14px 0 0;
+}
+/* Project names open the explorer. */
+#t3-fleet .frame .bar strong,
+#t3-fleet .node .foot span {
+  cursor: pointer;
+}
+#t3-fleet .frame .bar strong:hover,
+#t3-fleet .node .foot span:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 #t3-fleet .machine-report {
   overflow: auto;
   overscroll-behavior: contain;
@@ -1184,8 +1488,29 @@
   scrollbar-width: thin;
 }
 #t3-fleet .host-row {
-  padding: 15px 0;
+  display: block;
+  text-align: left;
+  padding: 14px 10px;
+  margin: 0 -10px;
+  width: calc(100% + 20px);
   border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+#t3-fleet .host-row:hover {
+  background: #ffffff08;
+}
+#t3-fleet .host-row:last-child {
+  border-bottom: 0;
+}
+#t3-fleet .host-title > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 #t3-fleet .host-title {
   gap: 9px;
@@ -1221,6 +1546,270 @@
 }
 #t3-fleet .machine-report p {
   margin: 13px 0 0;
+}
+#t3-fleet .machines .bar {
+  justify-content: flex-start;
+}
+#t3-fleet .machine-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#t3-fleet .machine-back,
+#t3-fleet .machines .bar > button:last-child {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+#t3-fleet .machine-back svg,
+#t3-fleet .machines .bar > button:last-child svg {
+  width: 16px;
+  height: 16px;
+}
+#t3-fleet .host-meters.wide {
+  margin: 14px 0 0;
+  gap: 16px;
+}
+#t3-fleet .machine-report .machine-note {
+  margin: 10px 0 0;
+}
+#t3-fleet .machine-note button {
+  color: var(--hot);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+#t3-fleet .machine-report h3 {
+  margin: 18px 0 8px;
+  color: #ffab88;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 10px;
+  font-weight: 600;
+}
+/* What's using the CPU: one row per process, busiest first. */
+#t3-fleet .procs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 11px;
+}
+#t3-fleet .procs li {
+  --level: #7adaba;
+  min-width: 0;
+}
+#t3-fleet .procs li.busy {
+  --level: #ebbe74;
+}
+#t3-fleet .procs li.high {
+  --level: #ff895e;
+}
+#t3-fleet .procs li > div:first-child {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+#t3-fleet .procs strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 540;
+}
+#t3-fleet .procs b {
+  font-size: 12px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  color: var(--level);
+}
+#t3-fleet .procs .track {
+  height: 3px;
+  margin: 5px 0 4px;
+  border-radius: 3px;
+  background: #ffffff14;
+  overflow: hidden;
+}
+#t3-fleet .procs .track > div {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--level);
+  transition: width 0.4s ease;
+}
+#t3-fleet .procs small {
+  display: block;
+  color: #9fa39f;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#t3-fleet .procs small .long {
+  color: #ebbe74;
+}
+/* The cleaner sits at the foot of a machine's panel. */
+#t3-fleet .machines .machine-report {
+  flex: 1 1 auto;
+  min-height: 90px;
+}
+#t3-fleet .cleaner {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px 16px;
+  border-top: 1px solid var(--line);
+  background: #ffffff05;
+}
+#t3-fleet .cleaner-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+#t3-fleet .cleaner-head > div {
+  flex: 1;
+  min-width: 0;
+}
+#t3-fleet .cleaner-head strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 570;
+}
+#t3-fleet .cleaner-head small {
+  display: block;
+  margin-top: 2px;
+  color: #a8aca8;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+#t3-fleet .cleaner-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: #ffb08e;
+  background: #ff83591a;
+}
+#t3-fleet .cleaner svg {
+  width: 16px;
+  height: 16px;
+}
+#t3-fleet .cleaner-head button {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  color: var(--muted);
+}
+#t3-fleet .cleaner-head button[aria-expanded="true"] {
+  color: white;
+  background: #ffffff14;
+}
+#t3-fleet .cleaner-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 8px;
+}
+#t3-fleet .cleaner select,
+#t3-fleet .cleaner textarea {
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  background: #ffffff0b;
+  border: 1px solid #ffffff1c;
+  border-radius: 8px;
+  min-width: 0;
+}
+#t3-fleet .cleaner select {
+  height: 32px;
+  padding: 0 8px;
+}
+#t3-fleet .cleaner select:focus-visible,
+#t3-fleet .cleaner textarea:focus-visible {
+  outline: 2px solid #ff916b;
+  outline-offset: 1px;
+}
+#t3-fleet .cleaner-settings {
+  display: grid;
+  gap: 9px;
+}
+#t3-fleet .cleaner-settings[hidden] {
+  display: none;
+}
+/* Undo the search field's label style. */
+#t3-fleet .cleaner label {
+  margin: 0;
+  width: auto;
+  height: auto;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  cursor: default;
+  color: inherit;
+}
+#t3-fleet .cleaner label:focus-within {
+  outline: none;
+}
+#t3-fleet .cleaner input[type="checkbox"] {
+  flex: none;
+  margin: 0;
+  accent-color: #ff9068;
+}
+#t3-fleet .cleaner-settings > label:first-child {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 550;
+}
+#t3-fleet .cleaner-settings label small {
+  color: var(--muted);
+  font-weight: 400;
+  margin-left: 4px;
+}
+#t3-fleet .cleaner textarea {
+  resize: vertical;
+  padding: 8px 10px;
+  line-height: 1.5;
+  min-height: 120px;
+}
+#t3-fleet .cleaner-ask {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #c9ccc8;
+}
+#t3-fleet .cleaner-settings > button {
+  justify-self: start;
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 4px 6px;
+  margin-left: -6px;
+}
+#t3-fleet .cleaner-start {
+  height: 36px;
+  font-size: 13px;
+  font-weight: 580;
+  color: #1a120e;
+  background: #ff9068;
+}
+#t3-fleet .cleaner-start:hover {
+  color: #1a120e;
+  background: #ffa483;
+}
+#t3-fleet .cleaner-start:disabled {
+  opacity: 0.55;
+  cursor: progress;
 }
 @media (max-width: 1150px) {
   #t3-fleet .canvas-tools span {
@@ -1473,6 +2062,23 @@
 #t3-fleet .screen-tools button {
   color: #ffa07e;
 }
+#t3-fleet .screen-tools select[hidden],
+#t3-fleet .screen-tools .screen-name[hidden] {
+  display: none;
+}
+#t3-fleet .screen-tools select {
+  cursor: pointer;
+}
+#t3-fleet .screen-tools .screen-name {
+  flex: 1;
+  min-width: 0;
+  padding: 4px;
+  color: #e3e4de;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 #t3-fleet .screen-view {
   flex: 1;
   min-height: 0;
@@ -1597,6 +2203,88 @@
   height: 100%;
   background: var(--level);
   border-radius: 5px;
+}
+/* One account: its ring, who it is and where it runs, then its windows. */
+#t3-fleet .acct + .acct {
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+  padding-top: 8px;
+}
+#t3-fleet .acct-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 2px;
+}
+#t3-fleet .acct-head > div {
+  min-width: 0;
+  display: grid;
+}
+#t3-fleet .acct-head span {
+  font-size: 13px;
+  font-weight: 550;
+  color: #eef0ec;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#t3-fleet .acct-head small {
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#t3-fleet .acct-head .fleet-ring {
+  flex: none;
+}
+#t3-fleet .acct.quiet .acct-head span {
+  color: #b9bcb8;
+}
+#t3-fleet .acct-note {
+  margin: 4px 0 12px 40px;
+  font-size: 12px;
+  color: #b8bbb7;
+}
+#t3-fleet .acct-note a {
+  color: var(--hot);
+}
+#t3-fleet .week-row.minor strong {
+  font-size: 15px;
+}
+#t3-fleet .week-row.minor .week-track {
+  height: 4px;
+}
+/* The ring strip in the header opens Usage. */
+#t3-fleet header .rings {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 7px;
+  margin-left: auto;
+  background: #202120ed;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  width: auto;
+}
+#t3-fleet header .rings[hidden] {
+  display: none;
+}
+#t3-fleet header .rings span {
+  display: grid;
+}
+#t3-fleet header .rings small {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 0 3px;
+}
+#t3-fleet .fleet-ring circle {
+  transition: stroke-dasharray 0.5s ease;
+}
+@media (max-width: 1050px) {
+  #t3-fleet header .rings span:nth-child(n + 4) {
+    display: none;
+  }
 }
 #t3-fleet .no-week {
   font-size: 12px;
@@ -1909,8 +2597,87 @@
   width: 14px;
   height: 14px;
 }
+/* Settle: a quiet check beside Open. Right-click it to hide instead. */
+#t3-fleet .node .meta .settle {
+  width: 24px;
+  height: 24px;
+  margin: -5px 0 -5px 4px;
+  border-radius: 6px;
+  color: #777a76;
+}
+#t3-fleet .node .meta .settle[hidden] {
+  display: none;
+}
+#t3-fleet .node .meta .settle svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
+}
+#t3-fleet .node:hover .meta .settle {
+  color: #cfe9da;
+}
+#t3-fleet .node .meta .settle:hover {
+  color: #0f1a14;
+  background: #6fd39c;
+}
+#t3-fleet .node.departing {
+  pointer-events: none;
+  z-index: 2;
+}
+/* Settled: a check pops in over the card before it leaves. */
+#t3-fleet .node .settled-mark {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: color-mix(in srgb, #1d1e1d 55%, transparent);
+  backdrop-filter: blur(2px);
+  animation: fleet-settle-veil 0.22s ease-out both;
+}
+#t3-fleet .node .settled-mark svg {
+  width: 44px;
+  height: 44px;
+  padding: 10px;
+  border-radius: 50%;
+  color: #0f1a14;
+  background: #6fd39c;
+  stroke-width: 2.6;
+  box-shadow: 0 0 0 6px #6fd39c2e, 0 8px 24px #0006;
+  animation: fleet-settle-check 0.42s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+}
+#t3-fleet .node .settled-mark path {
+  stroke-dasharray: 24;
+  animation: fleet-settle-draw 0.22s 0.06s ease-out both;
+}
+#t3-fleet .node.settled {
+  border-color: #6fd39c99;
+}
+@keyframes fleet-settle-veil {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fleet-settle-check {
+  from {
+    scale: 0.4;
+    opacity: 0;
+  }
+}
+@keyframes fleet-settle-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #t3-fleet .node .settled-mark,
+  #t3-fleet .node .settled-mark svg,
+  #t3-fleet .node .settled-mark path {
+    animation: none;
+  }
+}
 
-/* Shelf of open threads, between the summary and the zoom tools */
+/* Shelf of hidden threads, between the summary and the zoom tools */
 #t3-fleet .shelf {
   pointer-events: auto;
   display: flex;

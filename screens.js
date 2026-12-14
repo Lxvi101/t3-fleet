@@ -30,8 +30,9 @@ export function screenSources(api, queue) {
       const previews = api.previews();
       return (n) => {
         const browser = [],
-          device = [];
-        if (!n || n.native) return { browser, device };
+          device = [],
+          nearby = [];
+        if (!n || n.native) return { browser, device, nearby };
         const preview = previews[n.env + ":" + n.ref.threadId];
         for (const tab of Object.values(preview?.sessions || {})) {
           if (
@@ -56,6 +57,10 @@ export function screenSources(api, queue) {
           result = sub && api.store.get(sub.atom);
         if (result?._tag === "Success") {
           const { sessions, devices, hosts } = result.value;
+          const hostName = (id) => {
+            const h = hosts.find((h) => h.id === id);
+            return hosts.length > 1 ? h?.name || h?.label || "" : "";
+          };
           for (const s of sessions) {
             if (s.threadId !== n.ref.threadId) continue;
             const d = devices.find(
@@ -72,8 +77,27 @@ export function screenSources(api, queue) {
                   hosts.find((h) => h.id === s.hostId)?.kind === "simlock",
               });
           }
+          // Every other running simulator or connected phone on the machine
+          // can be watched too, from the same picker.
+          const taken = new Set(device.map((d) => d.hostId + "\0" + d.deviceId));
+          for (const d of devices) {
+            if (!(d.booted || d.physical) || taken.has(d.hostId + "\0" + d.id))
+              continue;
+            taken.add(d.hostId + "\0" + d.id);
+            nearby.push({
+              id: JSON.stringify([d.hostId, d.id]),
+              hostId: d.hostId,
+              deviceId: d.id,
+              platform: d.platform,
+              name: [d.name, hostName(d.hostId)].filter(Boolean).join(" · "),
+              nearby: true,
+              serveSimOnly:
+                hosts.find((h) => h.id === d.hostId)?.kind === "simlock",
+            });
+          }
+          nearby.sort((a, b) => a.name.localeCompare(b.name));
         }
-        return { browser, device };
+        return { browser, device, nearby };
       };
     },
     close() {
@@ -85,12 +109,13 @@ export function screenSources(api, queue) {
 
 export function screenPanel(body, api, type) {
   body.innerHTML =
-    '<div class="screen-tools"><select></select><span>View only</span><button>Retry</button></div><div class="screen-view"></div><small role="status"></small>';
+    '<div class="screen-tools"><select></select><strong class="screen-name"></strong><span>View only</span><button>Retry</button></div><div class="screen-view"></div><small role="status"></small>';
   const select = body.querySelector("select"),
     view = body.querySelector(".screen-view"),
     message = body.querySelector("small"),
     retry = body.querySelector("button"),
-    badge = body.querySelector(".screen-tools span");
+    badge = body.querySelector(".screen-tools span"),
+    single = body.querySelector(".screen-name");
   select.setAttribute(
     "aria-label",
     type === "browser" ? "Browser tab" : "Device",
@@ -330,12 +355,28 @@ export function screenPanel(body, api, type) {
     sync(thread, sources) {
       ref = thread;
       options = sources;
-      if (
-        options.length !== select.length ||
-        options.some((s, i) => s.name !== select.options[i].textContent)
-      )
-        select.replaceChildren(...sources.map((s) => new Option(s.name)));
-      select.disabled = options.length < 2;
+      // One source: just its name. Several: a picker, with the thread's own
+      // devices apart from others running on the machine.
+      const signature = JSON.stringify(sources.map((s) => [s.id, s.name]));
+      if (select.dataset.sources !== signature) {
+        select.dataset.sources = signature;
+        const own = sources.filter((s) => !s.nearby),
+          more = sources.filter((s) => s.nearby);
+        const group = (label, list) => {
+          const g = document.createElement("optgroup");
+          g.label = label;
+          g.append(...list.map((s) => new Option(s.name)));
+          return g;
+        };
+        select.replaceChildren(
+          ...(own.length && more.length
+            ? [group("This thread", own), group("Also running", more)]
+            : sources.map((s) => new Option(s.name))),
+        );
+      }
+      select.hidden = options.length < 2;
+      single.hidden = options.length !== 1;
+      single.textContent = options[0]?.name || "";
       show();
     },
   };

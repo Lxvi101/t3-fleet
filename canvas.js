@@ -22,6 +22,9 @@ export const newBoard = () => ({
   previews: {},
   pending: {},
   seen: {},
+  hidden: {},
+  hubs: {},
+  groupedHubs: {},
 });
 export function kept(state) {
   const ids = new Set(Object.keys(state.pins));
@@ -42,21 +45,80 @@ const overlaps = (a, b) =>
   b.x < a.x + a.w + 12 &&
   a.y < b.y + b.h + 12 &&
   b.y < a.y + a.h + 12;
-function clearBelow(box, used) {
+// Boxes in a grid of cells, for overlap queries on large boards. `first`
+// returns the earliest added box that overlaps, the same box a scan of the
+// list in order would find. Boxes must not move once added.
+const CELL = 512;
+export class Space {
+  constructor(items = []) {
+    this.cells = new Map();
+    this.list = [];
+    // Boxes too large (or not finite) for cells are checked every time.
+    this.big = [];
+    for (const b of items) this.add(b);
+  }
+  // Calls fn for each cell the box covers. Returns false, calling nothing,
+  // when the box is too large to index by cell.
+  span(b, fn) {
+    // Overlap counts boxes within 12 units, so cover that margin too.
+    const x0 = Math.floor((b.x - 12) / CELL),
+      x1 = Math.floor((b.x + b.w + 12) / CELL),
+      y0 = Math.floor((b.y - 12) / CELL),
+      y1 = Math.floor((b.y + b.h + 12) / CELL);
+    if (!((x1 - x0 + 1) * (y1 - y0 + 1) <= 4096)) return false;
+    for (let i = x0; i <= x1; i++)
+      // Colliding keys only add candidates; overlap is always checked.
+      for (let j = y0; j <= y1; j++) fn(i * 1048576 + j);
+    return true;
+  }
+  add(b) {
+    const index = this.list.length;
+    this.list.push(b);
+    const indexed = this.span(b, (cell) => {
+      const list = this.cells.get(cell);
+      if (list) list.push(index);
+      else this.cells.set(cell, [index]);
+    });
+    if (!indexed) this.big.push(index);
+    return this;
+  }
+  first(box) {
+    let best = Infinity;
+    const check = (i) => {
+      if (i < best && overlaps(box, this.list[i])) best = i;
+    };
+    for (const i of this.big) check(i);
+    const indexed = this.span(box, (cell) => {
+      for (const i of this.cells.get(cell) || []) check(i);
+    });
+    // A query too large for cells checks every box, like the list scan.
+    if (!indexed) this.list.forEach((_, i) => check(i));
+    return this.list[best];
+  }
+}
+export function clearBelow(box, used) {
   let other;
-  while ((other = used.find((b) => overlaps(box, b))))
-    box.y = other.y + other.h + 20;
+  const find =
+    used instanceof Space
+      ? () => used.first(box)
+      : () => used.find((b) => overlaps(box, b));
+  while ((other = find())) box.y = other.y + other.h + 20;
 }
 export function bounds(items) {
   if (!items.length) return { left: 0, top: 0, width: 1, height: 1 };
-  const left = Math.min(...items.map((b) => b.x)),
-    top = Math.min(...items.map((b) => b.y));
-  return {
-    left,
-    top,
-    width: Math.max(...items.map((b) => b.x + b.w)) - left,
-    height: Math.max(...items.map((b) => b.y + b.h)) - top,
-  };
+  // A loop, not Math.min(...list): spreading thousands of cards as
+  // arguments is slow and has a size limit.
+  let left = Infinity,
+    top = Infinity,
+    right = -Infinity,
+    bottom = -Infinity;
+  for (const b of items) {
+    left = Math.min(left, b.x);
+    top = Math.min(top, b.y);
+    right = Math.max(right, b.x + b.w);
+    bottom = Math.max(bottom, b.y + b.h);
+  }
+  return { left, top, width: right - left, height: bottom - top };
 }
 export const sizes = {
   note: [300, 232],
@@ -186,6 +248,30 @@ function finish(cards, hubs, frames, tiles, paths) {
   };
 }
 const hubBox = (g) => ({ ...g, x: g.x - 147, w: 294, h: HUB_HEIGHT });
+// A machine dragged elsewhere takes its threads and project frames with it.
+// Its slot in the row stays, so no other machine moves. Returns whether any
+// machine moved.
+function moveHubs(hubs, spots = {}, items) {
+  let any = false;
+  for (const h of hubs) {
+    const spot = spots[h.id];
+    if (!spot) continue;
+    const dx = spot.x - h.x,
+      dy = spot.y - h.y;
+    Object.assign(h, { x: spot.x, y: spot.y });
+    for (const b of items)
+      if (b.env === h.id) {
+        b.x += dx;
+        b.y += dy;
+        for (const n of b.members || []) {
+          n.x += dx;
+          n.y += dy;
+        }
+      }
+    any = true;
+  }
+  return any;
+}
 // Threads dropped from the shelf, new sessions and frames they started.
 function freeIds(spots, frames = {}) {
   const ids = new Set();
@@ -214,8 +300,9 @@ export function arrange(graph, state, allNodes, query = "") {
   const free = freeTiles(state, allNodes, query);
   // Arranging the same graph again, as a drag does, starts from scratch.
   for (const n of base.cards) n.fixed = false;
-  let changed = base.cards.some((n) => loose.has(n.id));
-  const occupied = [...hubs];
+  const moved = moveHubs(hubs, state.hubs, base.cards);
+  let changed = moved || base.cards.some((n) => loose.has(n.id));
+  const occupied = new Space(hubs);
   function place(n, saved) {
     n.h = H;
     if (saved) {
@@ -235,7 +322,7 @@ export function arrange(graph, state, allNodes, query = "") {
       clearBelow(n, occupied);
       if (initial !== n.y) changed = true;
     }
-    occupied.push(n);
+    occupied.add(n);
     cards.push(n);
   }
   for (const n of base.cards)
@@ -268,11 +355,12 @@ function arrangeProjects(graph, state, allNodes, query) {
     freeIds(state.grouped, state.frames),
   );
   for (const n of base.cards) n.fixed = false;
-  const hubs = base.hubs.map(hubBox),
-    cards = [],
+  const hubs = base.hubs.map(hubBox);
+  moveHubs(hubs, state.groupedHubs, base.frames);
+  const cards = [],
     frames = [],
     paths = [];
-  const taken = [...hubs],
+  const taken = new Space(hubs),
     owned = [];
   const order = [...base.frames].sort(
     (a, b) => Number(!!state.frames[b.id]) - Number(!!state.frames[a.id]),
@@ -321,7 +409,7 @@ function arrangeProjects(graph, state, allNodes, query) {
         clearBelow(box, taken);
         for (const n of auto) n.y += box.y - before;
       }
-      taken.push(...f.members);
+      for (const n of f.members) taken.add(n);
       cards.push(...f.members);
       continue;
     }
@@ -364,7 +452,7 @@ function arrangeProjects(graph, state, allNodes, query) {
       origin.y += dy;
       for (const n of [...f.members, ...own]) n.y += dy;
     }
-    taken.push(rect);
+    taken.add(rect);
     frames.push({ ...f, members: undefined, origin, ...rect });
     cards.push(...f.members);
     owned.push(...own);

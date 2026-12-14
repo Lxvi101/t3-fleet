@@ -46,7 +46,8 @@ function state(t, status) {
 const isOpen = (t) =>
   t.settledAt == null &&
   t.settledOverride !== "settled" &&
-  !(Date.parse(t.snoozedUntil) > Date.now());
+  !snoozed(t);
+const snoozed = (t) => Date.parse(t.snoozedUntil) > Date.now();
 // T3's sidebar rule for "Completed" (unread): the latest run finished, or
 // failed, after you last looked at the thread.
 export function unread(t) {
@@ -112,6 +113,14 @@ export function readGraph(api, projections = new Map()) {
       id,
       ref,
       env,
+      // T3 lists a thread on its own unless it's a subagent, a side chat or
+      // a workflow step, or it was handed off to another machine. Only
+      // listed threads are on the board just for being open.
+      listed:
+        t.lineage?.relationshipToParent !== "subagent" &&
+        t.lineage?.sideChat !== true &&
+        t.lineage?.workflowStep !== true &&
+        t.handoff?.state !== "departed",
       host: names.get(env),
       parent: parent ? key(env, parent) : refKey(t.delegatedFrom),
       title: clean(t.title) || "Untitled thread",
@@ -137,9 +146,10 @@ export function readGraph(api, projections = new Map()) {
                 : null,
       updated: time(t.updatedAt),
       started: time(t.latestRun?.startedAt),
-      // New since you last read it, on a thread T3 still lists as open:
-      // settled threads never show T3's dot. Live threads show their state.
-      unread: isOpen(t) && !live(s) && unread(t),
+      // Finished since you last read it: what T3's sidebar labels "Done",
+      // settled or not. Snoozed threads wait until they wake. Live threads
+      // show their state.
+      unread: !snoozed(t) && !live(s) && unread(t),
       completed:
         time(t.latestRun?.completedAt) ||
         time(t.latestRun?.startedAt) ||
@@ -187,6 +197,7 @@ export function readGraph(api, projections = new Map()) {
         id: aid,
         parent: ids.get(a.parentNodeId) || id,
         native: true,
+        listed: false,
         attention: null,
         unread: false,
         ownerNodeId: a.id,
@@ -203,6 +214,12 @@ export function readGraph(api, projections = new Map()) {
   return { hosts, nodes };
 }
 
+// Every open (unsettled) thread is on the board, plus anything running or
+// with news. `hidden` threads, and their subagents, wait in the shelf
+// instead. Pinned threads always show.
+// `order` remembers the slot each card and machine got when it first came
+// on the board. Later changes (a question, a finished run, a bell) never
+// reshuffle the board: only new arrivals use the status order, after them.
 export function filterGraph(
   { hosts, nodes },
   scope,
@@ -210,18 +227,28 @@ export function filterGraph(
   now = Date.now(),
   machine = "",
   pins = new Set(),
+  order = new Map(),
+  hidden = new Set(),
 ) {
   const keep = new Set(),
     matches = new Set();
   const q = query.trim().toLowerCase();
   const cutoff = now - (scope === "7d" ? 7 : 1) * 86400000;
+  const tucked = (n) => {
+    for (let p = n, i = 0; p && i < 64; p = nodes.get(p.parent), i++)
+      if (hidden.has(p.id)) return true;
+    return false;
+  };
   for (const n of nodes.values()) {
     if (machine && n.env !== machine) continue;
     if (
       !pins.has(n.id) &&
-      !live(n.state) &&
-      !n.unread &&
-      (scope === "live" || n.updated < cutoff)
+      (tucked(n) ||
+        (!live(n.state) &&
+          // News on a settled thread stays in T3's settled list.
+          !(n.unread && n.open) &&
+          !(n.open && n.listed) &&
+          (scope === "live" || n.updated < cutoff)))
     )
       continue;
     if (
@@ -267,20 +294,26 @@ export function filterGraph(
     }
     host.roots.push(n);
   }
-  for (const g of groups) {
-    g.roots.sort(
+  const byStatus = (a, b) =>
+    rank(a.state) - rank(b.state) ||
+    (live(a.state) ? a.started - b.started : b.updated - a.updated) ||
+    a.id.localeCompare(b.id);
+  const settle = (list, slot, fallback) => {
+    list.sort(
       (a, b) =>
-        rank(a.state) - rank(b.state) ||
-        (live(a.state) ? a.started - b.started : b.updated - a.updated) ||
-        a.id.localeCompare(b.id),
+        (order.get(slot(a)) ?? Infinity) - (order.get(slot(b)) ?? Infinity) ||
+        fallback(a, b),
     );
-  }
+    for (const n of list) if (!order.has(slot(n))) order.set(slot(n), order.size);
+  };
+  const id = (n) => n.id;
+  for (const g of groups) settle(g.roots, id, byStatus);
+  // Subagents keep the order T3 lists them in when they first show up.
+  for (const n of visible.values())
+    if (n.children.length > 1) settle(n.children, id, () => 0);
   const shown = groups.filter((g) => g.roots.length);
-  shown.sort(
-    (a, b) =>
-      Number(b.roots.some((n) => live(n.state))) -
-      Number(a.roots.some((n) => live(n.state))),
-  );
+  const busy = (g) => Number(g.roots.some((n) => live(n.state)));
+  settle(shown, (g) => "host:" + g.id, (a, b) => busy(b) - busy(a));
   return { groups: shown, links, visible, matches: matches.size };
 }
 
