@@ -84,6 +84,7 @@ test("scope, search, hidden hosts and archived threads", () => {
     {
       s: "ready",
       latestRun: { status: "completed" },
+      settledAt: new Date(now - 2 * 86400000).toISOString(),
       updatedAt: new Date(now - 2 * 86400000).toISOString(),
     },
     { id: "waiting", s: "approval" },
@@ -140,13 +141,14 @@ test("finished threads with news stay in Live until read, as in T3's sidebar", (
     // Finished after the last visit: news.
     { id: "new", s: "ready", lastVisitedAt: at(30), latestRun: { status: "completed", completedAt: at(5) } },
     // Read after it finished.
-    { id: "read", s: "ready", lastVisitedAt: at(1), latestRun: { status: "completed", completedAt: at(5) } },
+    { id: "read", s: "ready", settledAt: at(1), lastVisitedAt: at(1), latestRun: { status: "completed", completedAt: at(5) } },
     // Failed since the last visit.
     { id: "failed", s: "failed", lastVisitedAt: at(30), latestRun: { status: "failed", completedAt: at(5) } },
     // Stopped by hand, or never opened: no news, like T3.
-    { id: "stopped", s: "ready", lastVisitedAt: at(30), latestRun: { status: "interrupted", completedAt: at(5) } },
-    { id: "unseen", s: "ready", latestRun: { status: "completed", completedAt: at(5) } },
-    // Settled or snoozed threads never show T3's dot.
+    { id: "stopped", s: "ready", settledAt: at(1), lastVisitedAt: at(30), latestRun: { status: "interrupted", completedAt: at(5) } },
+    { id: "unseen", s: "ready", settledAt: at(1), latestRun: { status: "completed", completedAt: at(5) } },
+    // A settled thread's news stays in T3's settled list, off the canvas.
+    // Snoozed ones wait.
     { id: "settled", s: "ready", settledAt: at(1), lastVisitedAt: at(30), latestRun: { status: "completed", completedAt: at(5) } },
     { id: "snoozed", s: "ready", snoozedUntil: new Date(now + 864e5).toISOString(), lastVisitedAt: at(30), latestRun: { status: "completed", completedAt: at(5) } },
     // Old news from last week still counts until it's read.
@@ -154,8 +156,56 @@ test("finished threads with news stay in Live until read, as in T3's sidebar", (
   ]);
   const shown = [...filterGraph(d, "live", "", now).visible.keys()].map((k) => JSON.parse(k)[1]);
   assert.deepEqual(shown.sort(), ["failed", "new", "old"]);
+  assert.equal(d.nodes.get(key("A", "settled")).unread, true, "still Done and unread where it shows");
   const n = d.nodes.get(key("A", "new"));
   assert.equal(n.unread, true);
   assert.equal(n.completed, Date.parse(at(5)));
   assert.equal(d.nodes.get(key("A", "read")).unread, false);
+});
+test("cards keep their slot when a thread asks a question or finishes with news", () => {
+  const at = (m) => new Date(now - m * 60000).toISOString();
+  const rows = ["one", "two", "three"].map((id, i) => ({ id, latestRun: { status: "running", startedAt: at(10 - i) } }));
+  const slots = new Map();
+  const ids = (g) => g.groups[0].roots.map((n) => JSON.parse(n.id)[1]);
+  assert.deepEqual(ids(filterGraph(load(rows), "live", "", now, "", new Set(), slots)), ["one", "two", "three"]);
+  // "one" finishes with news and "three" asks a question. Neither moves.
+  rows[0] = { ...rows[0], s: "ready", lastVisitedAt: at(30), latestRun: { status: "completed", completedAt: at(1) } };
+  rows[2] = { ...rows[2], s: "input", hasPendingUserInput: true };
+  assert.deepEqual(ids(filterGraph(load(rows), "live", "", now, "", new Set(), slots)), ["one", "two", "three"]);
+  // A newcomer joins after the cards already on the board.
+  rows.push({ id: "four", s: "input", hasPendingUserInput: true });
+  assert.deepEqual(ids(filterGraph(load(rows), "live", "", now, "", new Set(), slots)), ["one", "two", "three", "four"]);
+  // Without remembered slots the status order applies: questions first.
+  assert.deepEqual(ids(filterGraph(load(rows), "live", "", now)).slice(0, 2).sort(), ["four", "three"]);
+});
+test("every open thread is on the board until settled, and hidden ones wait with their subagents", () => {
+  const at = (m) => new Date(now - m * 60000).toISOString();
+  const d = load([
+    { id: "open", s: "ready", updatedAt: at(9 * 1440), lastVisitedAt: at(1), latestRun: { status: "completed", completedAt: at(9 * 1440) } },
+    { id: "settled", s: "ready", settledAt: at(1), lastVisitedAt: at(1), latestRun: { status: "completed", completedAt: at(5) } },
+    { id: "tucked", s: "ready", lastVisitedAt: at(1), latestRun: { status: "completed", completedAt: at(5) } },
+    { id: "child", lineage: { parentThreadId: "tucked" } },
+    { id: "pinned", s: "ready", lastVisitedAt: at(1), latestRun: { status: "completed", completedAt: at(5) } },
+  ]);
+  const ids = (g) => [...g.visible.keys()].map((k) => JSON.parse(k)[1]).sort();
+  const hidden = new Set([key("A", "tucked"), key("A", "pinned")]);
+  assert.deepEqual(
+    ids(filterGraph(d, "live", "", now, "", new Set([key("A", "pinned")]), new Map(), hidden)),
+    ["open", "pinned"],
+    "a running subagent of a hidden thread stays tucked away too",
+  );
+  assert.deepEqual(ids(filterGraph(d, "live", "", now)), ["child", "open", "pinned", "tucked"]);
+});
+test("subagents, side chats and workflow steps only come along while they're busy or have news", () => {
+  const at = (m) => new Date(now - m * 60000).toISOString();
+  const done = { s: "ready", lastVisitedAt: at(1), latestRun: { status: "completed", completedAt: at(5) } };
+  const d = load([
+    { id: "parent", ...done },
+    { id: "step", ...done, lineage: { parentThreadId: "parent", workflowStep: true } },
+    { id: "sub", ...done, lineage: { parentThreadId: "parent", relationshipToParent: "subagent" } },
+    { id: "side", ...done, lineage: { parentThreadId: "parent", sideChat: true } },
+    { id: "busy", lineage: { parentThreadId: "parent", workflowStep: true } },
+  ]);
+  const shown = [...filterGraph(d, "live", "", now).visible.keys()].map((k) => JSON.parse(k)[1]).sort();
+  assert.deepEqual(shown, ["busy", "parent"]);
 });

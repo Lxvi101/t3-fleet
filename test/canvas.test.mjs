@@ -461,3 +461,14 @@ test("a preview on another machine goes through T3's port forward", async () => 
   };
   await assert.rejects(reach("http://localhost:4000/", "pc", bridge), /can't be reached right now/);
 });
+test("localhost addresses a thread mentioned, newest first", async () => {
+  const { citedURLs } = await import("../panels.js");
+  const urls = citedURLs({
+    visibleTurnItems: [
+      { item: { type: "command_execution", input: "npm run dev -- --port 4321", output: "\u001b[32m  ➜  Local:   http://localhost:5173/\u001b[0m\n  ➜  Network: http://192.168.1.4:5173/" } },
+      { item: { type: "assistant_message", text: "Open http://127.0.0.1:3000/docs. The API is on 0.0.0.0:8080?token=x and (localhost:9000)." } },
+    ],
+  });
+  assert.deepEqual(urls, ["http://localhost:9000/", "http://localhost:8080/", "http://localhost:3000/docs", "http://localhost:5173/", "http://localhost:4321/"]);
+  assert.deepEqual(citedURLs(null), []);
+});

@@ -20,3 +20,8 @@ node_modules/
 /assets/
 /dist/
 *.asar
+
+# Local working files: bento sources and renders, agent worktrees
+/docs/grid-1.2/
+/docs/v1.2/
+/.claude/

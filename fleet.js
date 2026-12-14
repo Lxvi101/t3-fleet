@@ -17,6 +17,7 @@ import {
   storageKey,
   newTile,
   sizes,
+  bounds,
 } from "./canvas.js";
 import {
   esc,
@@ -26,11 +27,22 @@ import {
   gitContent,
   previewPanel,
   notePanel,
+  citedURLs,
 } from "./panels.js";
-import { resources, compact } from "./resources.js";
-import { usagePanel } from "./usage.js";
+import {
+  resources,
+  compact,
+  runOnce,
+  listenCommands,
+  parseListening,
+  devServer,
+} from "./resources.js";
+import { latest, newer, runUpdate } from "./update.js";
+import { usagePanel, accounts, rings, setProviderIcons } from "./usage.js";
 import { screenPanel, screenSources } from "./screens.js";
 import { shellPanel, newShell, canShell } from "./shell.js";
+import { drawWires, drawCards, cardAt, setLight } from "./lod.js";
+import { followTheme } from "./theme.js";
 const isScreen = (type) => type === "browser" || type === "device";
 const paths = {
   refresh: '<path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/>',
@@ -72,6 +84,13 @@ const paths = {
     '<path d="M3 7V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
   child: '<path d="M5 4v8q0 4 4 4h10m-5-5 5 5-5 5"/>',
   spark: '<path d="M3 12h4l3-9 4 18 3-9h4"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  arrange:
+    '<rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/>',
+  clean:
+    '<path d="M11 3.5 12.6 8l4.4 1.6-4.4 1.6L11 15.7l-1.6-4.5L5 9.6 9.4 8z"/><path d="m18.5 14 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
+  sliders:
+    '<path d="M4 7h9m4 0h3M4 17h3m4 0h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   command:
     '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/>',
@@ -162,12 +181,20 @@ export function install(api) {
   dialog.setAttribute("aria-label", "Fleet graph");
   dialog.tabIndex = -1;
   document.body.append(dialog);
+  // Light or dark, as T3 is. Terminals follow too, unless you picked one.
+  let appTheme = "dark";
+  followTheme(dialog, (theme) => {
+    appTheme = theme;
+    setLight(theme === "light");
+    if (dialog.open) queue();
+  });
   dialog.innerHTML = `
     <div class="grid" aria-hidden="true"></div>
     <div class="board"></div>
     <header>
       <button data-action="back" title="Back to T3 Code (Esc)" aria-label="Back to T3 Code">${svg("back")}</button>
       <strong>Fleet</strong>
+      <button class="update" data-action="update" hidden><i></i><span></span></button>
       <div class="scope" role="group" aria-label="Thread activity">
         <button data-scope="live" aria-pressed="true"><i></i>Live</button>
         <button data-scope="24h">24h</button><button data-scope="7d">7d</button>
@@ -176,11 +203,12 @@ export function install(api) {
       <div class="scope canvas-tools"><button data-action="groups" title="Group by project" aria-pressed="false">${svg("groups")}<span>Projects</span></button>
       <button data-action="note" title="Add a sticky note" aria-label="Add a sticky note">${svg("note")}<span>Note</span></button>
       <button data-action="machines" aria-label="Machine resources" title="Machine resources" aria-pressed="false">${svg("computer")}<span>Machines</span></button>
-      <button data-action="usage" aria-pressed="false" title="Usage and provider limits">${svg("usage")}<span>Usage</span></button></div>
-      <label>${svg("search")}<input type="search" placeholder="Find a thread" aria-label="Find a thread" autocomplete="off" spellcheck="false"><kbd>/</kbd></label>
+      </div>
+      <button class="rings" data-action="usage" aria-label="Usage limits by account" aria-pressed="false" title="Usage and provider limits">${svg("usage")}</button>
     </header>
-    <aside class="usage machines" hidden><div class="bar">Machine resources ${button("machines", "close", "Close machines")}</div><div class="machine-report"></div></aside>
-    <aside class="usage quota" hidden><div class="bar"><strong>Usage</strong><button data-action="nativeUsage">Open T3 Usage ${svg("jump")}</button><button data-action="refresh" title="Refresh usage" aria-label="Refresh usage" hidden>${svg("refresh")}</button>${button("usage", "close", "Close usage")}</div><div class="report-modes"><button data-mode="weekly" aria-pressed="true">Weekly</button><button data-mode="activity" aria-pressed="false">Activity</button><button data-mode="limits" aria-pressed="false">All limits</button></div><div class="report"></div></aside>
+    <aside class="usage explorer" hidden><div class="bar"><strong class="explorer-title">Project</strong>${button("explorer", "close", "Close project explorer")}</div><div class="explorer-report"></div></aside>
+    <aside class="usage machines" hidden><div class="bar"><button class="machine-back" data-action="machinesBack" title="All machines" aria-label="All machines" hidden>${svg("back")}</button><strong class="machine-title">Machines</strong>${button("machines", "close", "Close machines")}</div><div class="machine-report"></div></aside>
+    <aside class="usage quota" hidden><div class="bar"><strong>Usage</strong><button data-action="nativeUsage">Open T3 Usage ${svg("jump")}</button><button data-action="refresh" title="Refresh usage" aria-label="Refresh usage" hidden>${svg("refresh")}</button>${button("usage", "close", "Close usage")}</div><div class="report-modes"><button data-mode="weekly" aria-pressed="true">Limits</button><button data-mode="activity" aria-pressed="false">Activity</button><button data-mode="limits" aria-pressed="false">By machine</button></div><div class="report"></div></aside>
     <aside class="usage attention" hidden><div class="bar">Needs input ${button("attention", "close", "Close requests")}</div><div class="requests"></div></aside>
     <div class="pop-scrim" hidden></div>
     <div class="notice" role="status" hidden></div>
@@ -188,15 +216,17 @@ export function install(api) {
     <div class="peek-scrim" hidden></div>
     <section class="peek-frame" hidden aria-label="Quick view"><div class="peek-bar"><i class="peek-dot"></i><strong></strong><small></small><button data-action="peekOpen" title="Open in T3 Code">${svg("jump")}<span>Open</span></button>${button("peekClose", "close", "Close quick view")}</div></section>
     <footer><span class="summary"></span>
-      <div class="shelf"><button class="shelf-toggle" data-action="shelf" aria-expanded="true">${svg("shelf")}<span></span></button><div class="shelf-list" role="list" aria-label="Open threads not on the canvas"></div></div>
+      <div class="shelf"><button class="shelf-toggle" data-action="shelf" aria-expanded="true">${svg("shelf")}<span></span></button><div class="shelf-list" role="list" aria-label="Hidden threads"></div></div>
       <div class="tools">${button("minus", "minus", "Zoom out")}<button data-action="reset" title="Actual size">100%</button>${button("plus", "plus", "Zoom in")}<b></b>${button("fit", "fit", "Fit graph (F)")}</div>
     </footer>`;
   const $ = (s) => dialog.querySelector(s),
     board = $(".board"),
-    search = $("input"),
+    // There's no thread search on the canvas. Filters that read it see "".
+    search = { value: "", oninput: null, focus() {} },
     machine = $("select"),
     empty = $(".empty");
   const { store, machines, projects, threads, detail, families, router } = api;
+  setProviderIcons(api.providerIcons);
   let fullFit = false,
     scope = "live",
     x = 0,
@@ -214,12 +244,22 @@ export function install(api) {
     pop = null,
     expandedTile = null,
     hostsNow = [];
-  function notify(message) {
-    const n = $(".notice");
+  // A short message, optionally with one action such as Undo.
+  function notify(message, action) {
+    const n = $(":scope > .notice");
     n.textContent = message;
+    if (action) {
+      const b = document.createElement("button");
+      b.textContent = action.label;
+      b.onclick = () => {
+        n.hidden = true;
+        action.run();
+      };
+      n.append(" ", b);
+    }
     n.hidden = false;
     clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => (n.hidden = true), 5500);
+    noticeTimer = setTimeout(() => (n.hidden = true), action ? 9000 : 5500);
   }
   function save() {
     try {
@@ -292,13 +332,48 @@ export function install(api) {
   const unsub = [],
     subscriptions = new Map(),
     elements = new Map();
-  const wires = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  wires.classList.add("wires");
-  wires.setAttribute("aria-hidden", "true");
-  board.append(wires);
+  // Wires, and on large boards the cards the DOM doesn't show, are drawn on
+  // two canvases inside the board, under every card, hub and panel and above
+  // project frames, where the wires always were. Each canvas covers exactly
+  // the window: its transform undoes the board's.
+  function layer(name) {
+    const c = document.createElement("canvas");
+    c.className = name;
+    c.setAttribute("aria-hidden", "true");
+    board.append(c);
+    return c;
+  }
+  const wires = layer("wires"),
+    sketch = layer("sketch");
+  // What the canvases show, for tests and debugging: the wires as SVG path
+  // data, and the cards drawn without an element, where they are on screen.
+  Object.defineProperty(wires, "paths", {
+    get: () => (surface?.paths || []).map((p) => p.d),
+  });
+  let drawnCards = [];
+  Object.defineProperty(sketch, "drawn", {
+    get: () =>
+      drawnCards.map((n) => ({
+        id: n.id,
+        title: n.title,
+        rect: screenRect(n).toJSON(),
+      })),
+  });
+  let viewW = 0,
+    viewH = 0;
+  new ResizeObserver(() => {
+    viewW = dialog.clientWidth;
+    viewH = dialog.clientHeight;
+    schedulePaint();
+  }).observe(dialog);
+  const viewSize = () => [
+    viewW || dialog.clientWidth,
+    viewH || dialog.clientHeight,
+  ];
 
   // Panning only moves two composited layers: the board and the dot grid.
-  // Nothing is repainted unless the zoom changes.
+  // Nothing is repainted unless the zoom changes. The canvases are redrawn
+  // in the same frame.
   const grid = $(".grid"),
     zoomLabel = $('[data-action="reset"]');
   let gridScale = 0,
@@ -316,6 +391,7 @@ export function install(api) {
     }
     grid.style.transform = `translate3d(${wrap(x)}px,${wrap(y)}px,0)`;
     placePanel();
+    schedulePaint();
   }
   // Pointer and wheel input can arrive several times per frame.
   function requestTransform() {
@@ -323,7 +399,207 @@ export function install(api) {
     paintRequest = requestAnimationFrame(() => {
       paintRequest = 0;
       transform();
+      paintNow();
     });
+  }
+
+  // Large boards. Up to ALL_IN_DOM cards, every card is an element, as it
+  // always was. Beyond that, only cards in or near the view are elements and
+  // the rest are added as the view reaches them. When more than DOM_MAX cards
+  // are in view at once, the canvas draws them all instead, until fewer than
+  // DOM_MIN are. A card being dragged, focused, fading out or just placed
+  // always stays an element.
+  const ALL_IN_DOM = 150,
+    DOM_MAX = 160,
+    DOM_MIN = 110,
+    MARGIN = 360,
+    MOUNT_MS = 6;
+  let sketching = false,
+    last = null,
+    cardIndex = new Map(),
+    sketched = false,
+    paintFrame = 0;
+  const holds = new Map();
+  function hold(id, ms) {
+    holds.set(id, performance.now() + ms);
+  }
+  function viewOf(pad = 0) {
+    const [W, Ht] = viewSize(),
+      p = pad / z;
+    return {
+      l: -x / z - p,
+      t: -y / z - p,
+      r: (W - x) / z + p,
+      b: (Ht - y) / z + p,
+    };
+  }
+  const meets = (n, v) =>
+    n.x < v.r && n.x + n.w > v.l && n.y < v.b && n.y + n.h > v.t;
+  // The cards the DOM should show, in the order to add them: held ones,
+  // then those in view, then those near it.
+  function wanted() {
+    const cards = surface.cards,
+      order = [],
+      ids = new Set();
+    const now = performance.now();
+    const add = (n) => {
+      if (n && !ids.has(n.id)) {
+        ids.add(n.id);
+        order.push(n);
+      }
+    };
+    for (const id of leaving.keys()) add(cardIndex.get(id));
+    for (const [id, until] of holds)
+      if (until > now) add(cardIndex.get(id));
+      else holds.delete(id);
+    if (drag?.kind === "card") add(cardIndex.get(drag.b.id));
+    if (menuCard) add(cardIndex.get(menuCard));
+    const focused = document.activeElement?.closest?.(".node");
+    if (focused?.box && board.contains(focused))
+      add(cardIndex.get(focused.box.id));
+    if (cards.length <= ALL_IN_DOM) {
+      sketching = false;
+      for (const n of cards) add(n);
+      return { ids, order };
+    }
+    // Zoomed out, the same margin holds many more cards: keep it smaller.
+    const margin = MARGIN * Math.min(1, Math.max(0.35, z * 2)),
+      view = viewOf(),
+      near = viewOf(margin),
+      far = viewOf(margin * 3);
+    let inView = 0;
+    for (const n of cards) if (meets(n, view)) inView++;
+    sketching = sketching ? inView >= DOM_MIN : inView > DOM_MAX;
+    if (sketching) return { ids, order };
+    for (const n of cards) if (meets(n, view)) add(n);
+    for (const n of cards)
+      if (meets(n, near) || (elements.has(n.id) && meets(n, far))) add(n);
+    return { ids, order };
+  }
+  // Add and remove card elements as the view moves, spending at most
+  // `budget` ms adding. Returns whether cards are still missing.
+  function syncVisible(budget = Infinity) {
+    if (!surface || !last) return false;
+    const { ids, order } = wanted();
+    for (const [id, el] of elements)
+      if (el.card && !ids.has(id)) {
+        el.remove();
+        elements.delete(id);
+      }
+    const start = performance.now();
+    for (const n of order) {
+      if (elements.has(n.id)) continue;
+      if (performance.now() - start > budget) return true;
+      drawCard(n);
+    }
+    return false;
+  }
+  // What a card drawn on the canvas shows, read once per layout.
+  const looks = new WeakMap();
+  function lookOf(n) {
+    let l = looks.get(n);
+    if (!l) {
+      const s = last?.online.has(n.env) ? n.state : "Offline";
+      l = {
+        state: s,
+        time: ago(live(s) ? n.started || n.updated : n.updated),
+        title: n.title,
+        info:
+          n.info ||
+          n.branch ||
+          (n.subCount ? n.subCount + " active subagents" : ""),
+        project: n.project || (n.parent ? "Subagent" : "No project"),
+        model: model(n.model || "").replace(/\b\w/g, (c) => c.toUpperCase()),
+        unread: !!n.unread,
+        context: !!n.context,
+      };
+      looks.set(n, l);
+    }
+    return l;
+  }
+  function schedulePaint() {
+    if (!paintFrame && dialog.open)
+      paintFrame = requestAnimationFrame(paintNow);
+  }
+  // Inside a frame callback, draw now so the canvases move with the board.
+  function paintNow() {
+    cancelAnimationFrame(paintFrame);
+    paintFrame = 0;
+    if (!dialog.open || !surface) return;
+    const more = syncVisible(MOUNT_MS);
+    paint();
+    if (more) schedulePaint();
+  }
+  function paint() {
+    const [W, Ht] = viewSize(),
+      dpr = window.devicePixelRatio || 1,
+      pw = Math.max(1, Math.round(W * dpr)),
+      ph = Math.max(1, Math.round(Ht * dpr)),
+      view = viewOf(),
+      at = `translate(${-x / z}px,${-y / z}px) scale(${1 / z})`;
+    // Small boards never draw cards: keep that canvas at one pixel.
+    const large = surface.cards.length > ALL_IN_DOM;
+    for (const c of large ? [wires, sketch] : [wires]) {
+      if (c.width !== pw || c.height !== ph) {
+        c.width = pw;
+        c.height = ph;
+        c.style.width = W + "px";
+        c.style.height = Ht + "px";
+      }
+      if (c._at !== at) c.style.transform = c._at = at;
+    }
+    if (!large && sketch.width !== 1) {
+      sketch.width = sketch.height = 1;
+      sketch.style.width = sketch.style.height = "0px";
+      sketched = false;
+      drawnCards = [];
+    }
+    const ctx = wires.getContext("2d");
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, pw, ph);
+    ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * x, dpr * y);
+    drawWires(ctx, surface.paths, view);
+    if (!large) return;
+    // Cards without an element: all of them while zoomed far out, or for a
+    // frame while one is added.
+    const s = sketch.getContext("2d");
+    if (sketched) {
+      s.setTransform(1, 0, 0, 1, 0, 0);
+      s.clearRect(0, 0, pw, ph);
+    }
+    s.setTransform(dpr * z, 0, 0, dpr * z, dpr * x, dpr * y);
+    drawnCards = [];
+    sketched =
+      drawCards(s, surface.cards, view, z, elements, lookOf, drawnCards) > 0;
+  }
+  // The card under a window point, when the canvas draws it.
+  function sketchedAt(clientX, clientY) {
+    if (!surface) return null;
+    const n = cardAt(surface.cards, {
+      x: (clientX - x) / z,
+      y: (clientY - y) / z,
+    });
+    return n && !elements.has(n.id) ? n : null;
+  }
+  // Make a card an element now, wherever it is, and keep it for `ms`.
+  function showCard(id, ms = 1200) {
+    const n = cardIndex.get(id);
+    if (!n || !last) return elements.get(id);
+    hold(id, ms);
+    if (!elements.has(id)) drawCard(n);
+    return elements.get(id);
+  }
+  // Where an object is on the board, whether or not it is an element.
+  function boxOf(id) {
+    return cardIndex.get(id) || elements.get(id)?.box;
+  }
+  function screenRect(b) {
+    if (!b) return null;
+    return new DOMRect(b.x * z + x, b.y * z + y, b.w * z, b.h * z);
+  }
+  function setSurface(next) {
+    surface = next;
+    cardIndex = new Map(next.cards.map((n) => [n.id, n]));
   }
   function fit(all = fullFit) {
     fullFit = all;
@@ -353,6 +629,7 @@ export function install(api) {
     remember();
   }
   function setScope(value) {
+    if (scope !== value) slots.clear();
     scope = value;
     auto = true;
     fullFit = scope !== "live";
@@ -409,7 +686,11 @@ export function install(api) {
     arranged = null,
     notified = new Set(),
     reflowRequest = 0;
-  const leaving = new Map();
+  const leaving = new Map(),
+    departures = new Map();
+  // Where each card and machine first landed in the automatic layout, so a
+  // change of status never reshuffles the board.
+  const slots = new Map();
   function markRead(n) {
     if (!n?.unread) return;
     state.seen[n.id] = n.completed;
@@ -418,7 +699,10 @@ export function install(api) {
   // The card fades away in its slot first, then the board closes the gap.
   function leave(id) {
     const el = elements.get(id);
-    if (!el || leaving.has(id)) return;
+    // Off screen or drawn on the canvas: nothing to fade, so the next
+    // render closes the gap.
+    if (!el) return queue();
+    if (leaving.has(id)) return;
     el.classList.add("leaving");
     const a = el.animate(
       [
@@ -440,9 +724,187 @@ export function install(api) {
       reflowRequest = requestAnimationFrame(reflow);
     };
   }
+  // Tidy the board in one step: cards, frames and machines go back to the
+  // automatic layout of this view, and loose notes, previews and terminals
+  // line up beside it instead of covering it. Undo puts it all back.
+  function arrangeBoard() {
+    const keys = state.projects
+      ? ["grouped", "frames", "groupedHubs"]
+      : ["positions", "hubs"];
+    const loose = Object.values(state.tiles).filter(
+      (t) => !t.owner && !t.frame && !t.floating,
+    );
+    const saved = JSON.stringify({
+      spots: Object.fromEntries(keys.map((k) => [k, state[k] || {}])),
+      collapsed: state.collapsed,
+      tiles: loose.map((t) => [t.id, t.x, t.y]),
+    });
+    const before = placesNow();
+    for (const k of keys) state[k] = {};
+    // Folded frames stay folded, wherever the layout puts them now.
+    for (const id of Object.keys(state.collapsed)) state.collapsed[id] = {};
+    render();
+    if (surface && loose.length) {
+      const graph = bounds([...surface.cards, ...surface.hubs, ...surface.frames]);
+      let x = graph.left + graph.width + 96,
+        y = graph.top,
+        column = 0;
+      for (const t of loose) {
+        if (y > graph.top && y + t.h > graph.top + Math.max(graph.height, 900)) {
+          x += column + 48;
+          y = graph.top;
+          column = 0;
+        }
+        Object.assign(t, { x: Math.round(x), y: Math.round(y) });
+        y += t.h + 32;
+        column = Math.max(column, t.w);
+      }
+    }
+    save();
+    reflow(before);
+    fit(true);
+    remember();
+    notify("Board arranged.", {
+      label: "Undo",
+      run: () => {
+        const back = JSON.parse(saved),
+          from = placesNow();
+        Object.assign(state, back.spots, { collapsed: back.collapsed });
+        for (const [id, x, y] of back.tiles)
+          if (state.tiles[id]) Object.assign(state.tiles[id], { x, y });
+        save();
+        reflow(from);
+      },
+    });
+  }
+  // Settle or hide a card. It answers first (a check for settled, a dip
+  // toward the shelf for hidden), then leaves, and the board closes the gap.
+  // If T3 refuses, the card comes back as it was.
+  const canSettle = (n) =>
+    !!(api.threadCommands?.settle && api.run) &&
+    !n.native &&
+    n.open !== false &&
+    !live(n.state);
+  function departMenu(n) {
+    if (!n || n.native) return [];
+    return [
+      {
+        label: "Settle",
+        icon: "check",
+        hint: canSettle(n) ? "" : live(n.state) ? "Running" : "",
+        disabled: !canSettle(n),
+        run: () => settleCard(n),
+      },
+      {
+        label: "Hide from canvas",
+        icon: "shelf",
+        hint: "Keeps it open",
+        run: () => hideCard(n),
+      },
+    ];
+  }
+  function depart(id, how, action) {
+    const el = elements.get(id);
+    if (departures.has(id)) return;
+    const entry = { how };
+    departures.set(id, entry);
+    let anim = null;
+    if (el && !reduced()) {
+      el.classList.add("departing", how);
+      if (how === "settled")
+        el.insertAdjacentHTML(
+          "beforeend",
+          `<span class="settled-mark" aria-hidden="true">${svg("check")}</span>`,
+        );
+      anim = el.animate(
+        how === "settled"
+          ? [
+              { opacity: 1, scale: 1, translate: "0 0", filter: "blur(0px)" },
+              { opacity: 1, scale: 1.02, translate: "0 -3px", filter: "blur(0px)", offset: 0.28 },
+              { opacity: 0, scale: 0.9, translate: "0 18px", filter: "blur(4px)" },
+            ]
+          : [
+              { opacity: 1, scale: 1, translate: "0 0", filter: "blur(0px)" },
+              { opacity: 0, scale: 0.6, translate: "0 120px", filter: "blur(3px)" },
+            ],
+        {
+          duration: how === "settled" ? 540 : 420,
+          delay: how === "settled" ? 300 : 0,
+          easing:
+            how === "settled"
+              ? "cubic-bezier(0.45, 0, 0.2, 1)"
+              : "cubic-bezier(0.5, 0, 0.75, 0)",
+          fill: "forwards",
+        },
+      );
+    }
+    const shown = anim ? anim.finished.catch(() => {}) : Promise.resolve();
+    Promise.all([
+      shown,
+      Promise.resolve()
+        .then(action)
+        .catch(() => false),
+    ]).then(([, ok]) => {
+      if (!ok) {
+        departures.delete(id);
+        anim?.cancel();
+        el?.classList.remove("departing", how);
+        el?.querySelector(".settled-mark")?.remove();
+        render();
+        return;
+      }
+      // Wait until T3 lists the thread as settled, then close the gap.
+      const since = Date.now();
+      const close = () => {
+        const n = arranged?.nodes.get(id);
+        if (how === "settled" && n && n.open !== false && Date.now() - since < 4000)
+          return setTimeout(close, 120);
+        departures.delete(id);
+        if (how === "hidden")
+          $(".shelf")?.animate([{ scale: 1 }, { scale: 1.05 }, { scale: 1 }], {
+            duration: 320,
+            easing: "cubic-bezier(0.3, 1.4, 0.5, 1)",
+          });
+        cancelAnimationFrame(reflowRequest);
+        reflowRequest = requestAnimationFrame(reflow);
+      };
+      close();
+    });
+  }
+  function settleCard(n) {
+    if (!canSettle(n)) return;
+    const pinned = state.pins[n.id];
+    depart(n.id, "settled", async () => {
+      const result = await api.run(
+        store,
+        api.threadCommands.settle,
+        { environmentId: n.env, input: { threadId: n.ref.threadId } },
+        { reportFailure: false },
+      );
+      if (result?._tag !== "Success") {
+        notify("Couldn’t settle “" + n.title + "”.");
+        return false;
+      }
+      // Settled means dealt with: no news, and not held on the canvas.
+      markRead(n);
+      delete state.pins[n.id];
+      if (pinned) save();
+      return true;
+    });
+  }
+  function hideCard(n) {
+    depart(n.id, "hidden", () => {
+      state.hidden[n.id] = true;
+      delete state.pins[n.id];
+      save();
+      return true;
+    });
+  }
   // Render, then slide everything that moved from its old spot to the new one.
-  function reflow() {
-    const before = new Map([...elements].map(([id, el]) => [id, el._t]));
+  const placesNow = () => new Map([...elements].map(([id, el]) => [id, el._t]));
+  // `before` is where things were; animation frames pass a timestamp.
+  function reflow(before) {
+    if (!(before instanceof Map)) before = placesNow();
     render();
     let shifted = false;
     for (const [id, el] of elements) {
@@ -511,10 +973,19 @@ export function install(api) {
       }
       // A thread with news stays until it's read, then animates away. The
       // card behind an open quick view stays so the view can return into it.
-      const hold = new Set([...pins, ...leaving.keys()]);
+      const hold = new Set([...pins, ...leaving.keys(), ...departures.keys()]);
       if (peek?.id) hold.add(peek.id);
       const show = (ids) =>
-        filterGraph(graph, scope, search.value, Date.now(), machine.value, ids);
+        filterGraph(
+          graph,
+          scope,
+          search.value,
+          Date.now(),
+          machine.value,
+          ids,
+          slots,
+          new Set(Object.keys(state.hidden || {})),
+        );
       let filtered = show(hold);
       const read = reduced()
         ? []
@@ -536,7 +1007,9 @@ export function install(api) {
           notified.add(n.id);
       const settled = settlePending(graph);
       arranged = { filtered, nodes: graph.nodes, query: search.value };
-      surface = arrange(filtered, state, graph.nodes, search.value);
+      setSurface(arrange(filtered, state, graph.nodes, search.value));
+      // Fit first, so the cards the DOM shows are the ones in the final view.
+      if (auto) fit();
       $('[data-action="groups"]').setAttribute(
         "aria-pressed",
         String(state.projects),
@@ -580,9 +1053,18 @@ export function install(api) {
           openPeek(n, from);
         }
       };
+      // Each account's limit at a glance, as a ring around its provider.
+      if (api.config?.configValueAtom) {
+        const strip = rings(
+          accounts(graph.hosts, (id) =>
+            store.get(api.config.configValueAtom(id)),
+          ),
+        );
+        update($(".rings"), strip || svg("usage"));
+      }
       monitor.sync(graph.hosts);
-      if (!$(".machines").hidden)
-        update($(".machine-report"), monitor.report(graph.hosts, active));
+      if (!$(".machines").hidden) drawMachines(graph.hosts, active);
+      if (exploring) drawExplorer(graph, online);
       watchGit(
         [
           pop?.type === "git" && pop.owner,
@@ -593,7 +1075,7 @@ export function install(api) {
         online,
       );
       drawSurface(graph, projections, online);
-      for (const id of settled) flash(elements.get(id));
+      for (const id of settled) flash(showCard(id));
       for (const id of departing) leave(id);
       drawShelf(graph, online);
       if ($(".quota").hidden) usagePanelView.close();
@@ -618,7 +1100,6 @@ export function install(api) {
             ? "Show last 7 days"
             : "Show last 24 hours";
       }
-      if (auto) fit();
       placePanel();
     } catch (error) {
       console.error("Fleet graph", error);
@@ -641,24 +1122,6 @@ export function install(api) {
   function unplace(el) {
     el.style.transform = el.style.width = el.style.height = "";
     el._t = el._w = el._h = null;
-  }
-  // Wires are kept as elements and only their changed attributes are set,
-  // so they can follow a drag every frame.
-  function drawWires() {
-    const list = surface.paths;
-    if (wires.childElementCount !== list.length)
-      wires.replaceChildren(
-        ...list.map(() =>
-          document.createElementNS("http://www.w3.org/2000/svg", "path"),
-        ),
-      );
-    list.forEach((p, i) => {
-      const el = wires.children[i],
-        cls = p.remote ? "remote" : p.active ? "lit" : "";
-      if (el._d !== p.d) el.setAttribute("d", (el._d = p.d));
-      if (el._c !== p.color) el.setAttribute("data-color", (el._c = p.color));
-      if (el._k !== cls) el.setAttribute("class", (el._k = cls));
-    });
   }
   function update(el, html) {
     if (el._html === html) return;
@@ -772,7 +1235,7 @@ export function install(api) {
           state.previews[owner] = tile.url;
           return save();
         },
-        machineOf(owner),
+        previewWhere(owner),
       );
     }
     if (type === "note") {
@@ -839,7 +1302,7 @@ export function install(api) {
     if (!pop) return;
     if (pop.expanded) resizePanel(false);
     const { el, type, owner, rect } = pop,
-      card = elements.get(owner)?.box;
+      card = boxOf(owner);
     const at = { x: (rect.left - x) / z, y: (rect.top - y) / z };
     const t =
       type === "note" ? el.note : { id: crypto.randomUUID(), type, owner };
@@ -889,7 +1352,7 @@ export function install(api) {
       [pw, ph] = panelSize[pop.type],
       w = Math.min(pw, W - 32),
       h = Math.min(ph, Ht - 150);
-    const b = elements.get(pop.owner)?.box;
+    const b = boxOf(pop.owner);
     // Keep the last anchor if the card leaves the canvas, so nothing jumps.
     if (b)
       pop.anchor = { x: b.x * z + x, y: b.y * z + y, w: b.w * z, h: b.h * z };
@@ -973,6 +1436,95 @@ export function install(api) {
   // An object added from a project's frame belongs to that frame: it sits
   // inside it, moves with it and folds away with it.
   // The machine a thread, project frame or tile runs on, for port forwarding.
+  // Addresses to suggest in a web preview: dev servers running on that
+  // machine now, localhost links its agents mentioned, and what you opened
+  // there before. Running and mentioned comes first.
+  const listened = new Map();
+  function listeningOn(env) {
+    const os = store.get(api.config?.configValueAtom?.(env))?.environment
+      ?.platform?.os;
+    if (!env || !Object.hasOwn(listenCommands, os)) return Promise.resolve(null);
+    const hit = listened.get(env);
+    if (hit && Date.now() - hit.at < 15000) return hit.promise;
+    const promise = runOnce(api, env, listenCommands[os], parseListening);
+    listened.set(env, { at: Date.now(), promise });
+    return promise;
+  }
+  function previewWhere(owner, tile) {
+    const where = machineOf(owner || tile?.env || tile?.frame);
+    const place = () => where.env || "local";
+    where.used = (url) => {
+      const recent = (state.recentPreviews ||= []).filter(
+        (r) => !(r.url === url && r.env === place()),
+      );
+      recent.unshift({ url, env: place(), at: Date.now() });
+      state.recentPreviews = recent.slice(0, 16);
+      save();
+    };
+    where.suggest = (show) => {
+      let running = null,
+        cited = [];
+      const merge = () => {
+        const found = new Map();
+        const add = (url, tag, name) => {
+          const s = found.get(url) || { url, tags: [], name: "" };
+          if (!s.tags.includes(tag)) s.tags.push(tag);
+          if (name) s.name = name;
+          found.set(url, s);
+        };
+        for (const url of cited) add(url, "cited");
+        for (const r of state.recentPreviews || [])
+          if (r.env === place()) add(r.url, "recent");
+        const port = (url) => +new URL(url).port;
+        for (const p of running || []) {
+          const known = [...found.values()].filter((s) => port(s.url) === p.port);
+          for (const s of known) add(s.url, "running", p.name);
+          if (!known.length && devServer(p))
+            add("http://localhost:" + p.port + "/", "running", p.name);
+        }
+        const score = (s) =>
+          (s.tags.includes("running") ? 4 : 0) +
+          (s.tags.includes("cited") ? 2 : 0) +
+          (s.tags.includes("recent") ? 1 : 0);
+        const list = [...found.values()].sort((a, b) => score(b) - score(a));
+        show(list);
+      };
+      // What the thread (or the threads in this frame or on this machine)
+      // said, read live for a short while.
+      const read = () => {
+        const projections = [];
+        if (owner) {
+          const n = arranged?.nodes.get(owner);
+          if (n) projections.push(store.get(detail.threadAtom(n.ref))?.projection);
+        } else
+          for (const [id, sub] of subscriptions) {
+            const n = arranged?.nodes.get(id);
+            if (
+              n &&
+              (!where.env || n.env === where.env) &&
+              (!tile?.frame || n.projectKey === tile.frame)
+            )
+              projections.push(store.get(sub.atom)?.projection);
+          }
+        cited = [...new Set(projections.flatMap((p) => citedURLs(p)))];
+        merge();
+      };
+      const n = owner && arranged?.nodes.get(owner);
+      if (n) {
+        const off = store.subscribe(detail.threadAtom(n.ref), read);
+        setTimeout(off, 15000);
+      }
+      read();
+      Promise.resolve(where.env || thisMac())
+        .then((env) => (env ? listeningOn(env) : null))
+        .then((ports) => {
+          running = ports;
+          merge();
+        })
+        .catch(() => {});
+    };
+    return where;
+  }
   function machineOf(id) {
     let env = id;
     try {
@@ -1017,6 +1569,8 @@ export function install(api) {
   menu.hidden = true;
   dialog.append(menu);
   const levels = [menu]; // levels[i + 1] was opened from a row in levels[i]
+  // A card the canvas drew stays an element while its menu is open.
+  let menuCard = null;
   const aim = { prev: null, p: null, timer: 0 };
   const rowsOf = (list) => [
     ...list.querySelectorAll(
@@ -1033,6 +1587,10 @@ export function install(api) {
   }
   function closeMenu() {
     clearTimeout(aim.timer);
+    if (menuCard) {
+      menuCard = null;
+      schedulePaint();
+    }
     if (menu.hidden) return;
     const focused = levels.some((l) => l.contains(document.activeElement));
     closeFrom(1);
@@ -1256,9 +1814,9 @@ export function install(api) {
       input.dispatchEvent(new Event("input"));
     }
   }
-  function terminalChoices(at) {
+  function terminalChoices(at, only) {
     const all = store.get(projects.projectsAtom);
-    return hostsNow.map((h) => {
+    return (only ? [only] : hostsNow).map((h) => {
       const roots = all
         .filter((p) => p.environmentId === h.id && p.workspaceRoot)
         .sort((a, b) => String(a.title).localeCompare(String(b.title)));
@@ -1303,7 +1861,7 @@ export function install(api) {
           !p.deletedAt,
       )
       .sort((a, b) => String(a.title).localeCompare(String(b.title)));
-  async function startSession(env, projectId, at, rect, label) {
+  async function startSession(env, projectId, at, rect, label, prompt) {
     const host = hostsNow.find((h) => h.id === env);
     try {
       let id = projectId;
@@ -1325,7 +1883,7 @@ export function install(api) {
         },
         rect,
         () =>
-          api.newThread(ref, { replace: true }).then((made) => {
+          api.newThread(ref, { replace: true, prompt }).then((made) => {
             if (!made?.threadId) return;
             state.pending[key(env, made.threadId)] = { at, t: Date.now() };
             save();
@@ -1335,7 +1893,7 @@ export function install(api) {
       notify("Couldn’t start a session. " + (error?.message || ""));
     }
   }
-  function sessionChoices(at, rect) {
+  function sessionChoices(at, rect, only) {
     const forHost = (h) => {
       const list = projectsOn(h.id);
       const items = list.map((p) => {
@@ -1355,7 +1913,8 @@ export function install(api) {
       });
       return { items, filter: list.length > 7 ? "Filter " + h.name + " projects" : null };
     };
-    // One machine: skip straight to its projects.
+    // One machine, or the menu of a machine: skip straight to its projects.
+    if (only) return forHost(only);
     if (hostsNow.length === 1) return forHost(hostsNow[0]);
     return {
       items: hostsNow.map((h) => ({
@@ -1368,19 +1927,465 @@ export function install(api) {
       filter: null,
     };
   }
+  // Updates: when a newer Fleet release is out, one click runs the install
+  // command on this Mac. T3 Code reloads Fleet when the new build lands.
+  let release = null,
+    updating = null,
+    updated = false;
+  async function checkUpdate() {
+    if (!api.fleetVersion || !api.terminal || !api.run || updating || updated)
+      return;
+    try {
+      const found = await latest();
+      release = newer(found.tag, api.fleetVersion) ? found : null;
+    } catch {
+      release = null;
+    }
+    drawUpdate();
+  }
+  function drawUpdate(p) {
+    const b = $(".update");
+    b.hidden = !release && !updating && !updated;
+    if (b.hidden) return;
+    b.disabled = !!updating;
+    b.classList.toggle("busy", !!updating);
+    b.querySelector("span").textContent = updated
+      ? "Updated · Reload"
+      : updating
+        ? p?.step
+          ? p.step.replace(/ into T3 Code's frontend folder$/, "") + "…"
+          : "Updating…"
+        : "Update to " + release.tag;
+    b.title = updated
+      ? "Fleet " + release.tag + " is installed. Reload to use it."
+      : "Fleet " +
+        api.fleetVersion +
+        " → " +
+        release.tag +
+        ". Runs the install command on this Mac, then T3 Code reloads Fleet.";
+  }
+  // This Mac is the machine that shares its loopback with the app.
+  async function thisMac() {
+    const bridge = window.desktopBridge?.preview;
+    for (const h of hostsNow)
+      if (
+        h.online &&
+        (await Promise.resolve(bridge?.sharesLoopback?.(h.id)).catch(() => false))
+      )
+        return h.id;
+    return null;
+  }
+  async function startUpdate() {
+    if (updated) {
+      location.reload();
+      return;
+    }
+    if (updating || !release) return;
+    const env = await thisMac();
+    if (!env) {
+      notify(
+        "Couldn’t reach this Mac through T3. To update, run the install command in Terminal.",
+      );
+      return;
+    }
+    updating = runUpdate(api, env, (p) => {
+      if (!p.done) return drawUpdate(p);
+      updating = null;
+      if (p.ok) {
+        updated = true;
+        notify("Fleet " + release.tag + " is installed. T3 Code reloads it.");
+      } else notify("Couldn’t update Fleet. " + (p.error || ""));
+      drawUpdate();
+    });
+    drawUpdate();
+  }
+  // Project explorer: every place a project lives (its checkout on each
+  // machine, and the worktrees its open sessions use), whether anything
+  // there is uncommitted, and which sessions work there. Read only:
+  // committing happens in T3 Code.
+  let exploring = null;
+  const explorerSubs = new Map();
+  function openExplorer(projectKey) {
+    if (!projectKey) return;
+    if (!$(".quota").hidden) actions.usage();
+    if (!$(".machines").hidden) hideMachines();
+    exploring = projectKey;
+    $(".explorer").hidden = false;
+    render();
+  }
+  function closeExplorer() {
+    if (!exploring) return;
+    exploring = null;
+    for (const s of explorerSubs.values()) s.stop();
+    explorerSubs.clear();
+    $(".explorer").hidden = true;
+    update($(".explorer-report"), "");
+  }
+  function explorerPlaces(graph) {
+    const all = store.get(projects.projectsAtom);
+    const home = all.find((p) => key(p.environmentId, p.id) === exploring);
+    const name = (home?.title || "").trim().toLowerCase();
+    // The same project on other machines has the same name.
+    const same = all.filter(
+      (p) =>
+        !p.isScratch &&
+        !p.archivedAt &&
+        !p.deletedAt &&
+        (key(p.environmentId, p.id) === exploring ||
+          (name && (p.title || "").trim().toLowerCase() === name)),
+    );
+    const keys = new Set(same.map((p) => key(p.environmentId, p.id)));
+    const places = new Map();
+    const place = (env, path, kind) => {
+      const id = key(env, path);
+      if (!places.has(id))
+        places.set(id, { id, env, path, kind, sessions: [] });
+      return places.get(id);
+    };
+    for (const p of same)
+      if (p.workspaceRoot) place(p.environmentId, p.workspaceRoot, "checkout");
+    for (const n of graph.nodes.values()) {
+      if (n.native || !keys.has(n.projectKey) || !n.cwd) continue;
+      if (!(n.open || live(n.state))) continue;
+      const root = same.find(
+        (p) => p.environmentId === n.env && p.workspaceRoot === n.cwd,
+      );
+      place(n.env, n.cwd, root ? "checkout" : "worktree").sessions.push(n);
+    }
+    return { title: home?.title || "Project", places: [...places.values()] };
+  }
+  function drawExplorer(graph, online) {
+    const { title, places } = explorerPlaces(graph);
+    $(".explorer-title").textContent = title;
+    // Read each place's git status while the explorer is open.
+    const wanted = new Set();
+    for (const p of places) {
+      if (!online.has(p.env)) continue;
+      wanted.add(p.id);
+      if (!explorerSubs.has(p.id)) {
+        const atom = api.git.status({
+          environmentId: p.env,
+          input: { cwd: p.path, omitWorkingTreeFiles: false },
+        });
+        explorerSubs.set(p.id, { atom, stop: store.subscribe(atom, queue) });
+      }
+    }
+    for (const [id, s] of explorerSubs)
+      if (!wanted.has(id)) {
+        s.stop();
+        explorerSubs.delete(id);
+      }
+    const hostName = (env) => hostsNow.find((h) => h.id === env)?.name || "";
+    const order = (p) =>
+      (p.kind === "checkout" ? 0 : 1) + (p.sessions.length ? 0 : 2);
+    const rows = places
+      .sort(
+        (a, b) =>
+          hostName(a.env).localeCompare(hostName(b.env)) ||
+          order(a) - order(b) ||
+          a.path.localeCompare(b.path),
+      )
+      .map((p) => {
+        const sub = explorerSubs.get(p.id),
+          result = sub && store.get(sub.atom),
+          git = result?._tag === "Success" ? result.value : null;
+        let status;
+        if (!online.has(p.env))
+          status = `<span class="ex-state off">Machine offline</span>`;
+        else if (result?._tag === "Failure")
+          status = `<span class="ex-state off">Couldn’t read this folder</span>`;
+        else if (!git) status = `<span class="ex-state off">Checking…</span>`;
+        else if (git.isRepo === false)
+          status = `<span class="ex-state off">Not a Git repository</span>`;
+        else {
+          const tree = git.workingTree,
+            count = tree?.fileCount ?? tree?.files?.length ?? 0;
+          const dirty = git.hasWorkingTreeChanges ?? count > 0;
+          const sync = [
+            git.aheadCount ? git.aheadCount + " to push" : "",
+            git.behindCount ? git.behindCount + " to pull" : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          status = dirty
+            ? `<details class="ex-dirty"><summary><span class="ex-state warn">${count} uncommitted ${count === 1 ? "file" : "files"}</span><b>+${tree?.insertions ?? 0}</b><em>−${tree?.deletions ?? 0}</em></summary>${(
+                tree?.files || []
+              )
+                .slice(0, 40)
+                .map(
+                  (f) =>
+                    `<div class="delta"><span title="${esc(f.path)}">${esc(f.path)}</span><b>+${esc(f.insertions)}</b><em>−${esc(f.deletions)}</em></div>`,
+                )
+                .join("")}${count > 40 ? `<small>and ${count - 40} more</small>` : ""}</details>`
+            : `<span class="ex-state ok">${svg("check")}Nothing uncommitted</span>`;
+          if (sync) status += `<small class="ex-sync">${esc(sync)}</small>`;
+        }
+        const branch = git?.refName || p.sessions.find((n) => n.branch)?.branch;
+        const sessions = p.sessions
+          .sort((a, b) => Number(live(b.state)) - Number(live(a.state)) || b.updated - a.updated)
+          .map(
+            (n) =>
+              `<button class="ex-session" data-explore="${esc(n.id)}" data-state="${esc(online.has(n.env) ? n.state : "Offline")}"><i></i><span>${esc(n.title)}</span><small>${esc(n.state)}</small></button>`,
+          )
+          .join("");
+        return `<section class="ex-place"><div class="ex-head">${svg(p.kind === "checkout" ? "folder" : "child")}<div><strong title="${esc(p.path)}">${esc(folderName(p.path))}</strong><small>${esc([hostName(p.env), p.kind === "checkout" ? "Project folder" : "Worktree", branch].filter(Boolean).join(" · "))}</small></div></div>${status}${sessions ? `<div class="ex-sessions">${sessions}</div>` : `<small class="ex-none">No open sessions here</small>`}</section>`;
+      })
+      .join("");
+    update(
+      $(".explorer-report"),
+      (rows || `<p class="ex-none">No locations found for this project.</p>`) +
+        `<p class="ex-hint">To commit or push, open a session there in T3 Code.</p>`,
+    );
+    $(".explorer-report").onclick = (e) => {
+      const b = e.target.closest("[data-explore]");
+      const n = b && graph.nodes.get(b.dataset.explore);
+      if (n) openPeek(n, b.getBoundingClientRect());
+    };
+  }
+  // Machines: all of them at a glance, or one up close with what's using its
+  // CPU right now and a cleaner agent to start on it.
+  let viewing = null,
+    cleanerFor = "";
+  function showMachines(id) {
+    if (!$(".quota").hidden) actions.usage();
+    closeExplorer();
+    viewing = id || null;
+    monitor.watch(viewing);
+    $(".machines").hidden = false;
+    $('header [data-action="machines"]').setAttribute("aria-pressed", "true");
+    render();
+  }
+  function hideMachines() {
+    viewing = null;
+    monitor.watch(null);
+    $(".machines").hidden = true;
+    $('header [data-action="machines"]').setAttribute("aria-pressed", "false");
+    render();
+  }
+  function openMachine(id, clean = false) {
+    showMachines(id);
+    if (!clean) return;
+    const start = $(".cleaner-start");
+    start?.scrollIntoView({ block: "nearest" });
+    start?.focus({ preventScroll: true });
+  }
+  function drawMachines(hosts, active) {
+    const host = viewing && hosts.find((h) => h.id === viewing);
+    if (viewing && !host) {
+      viewing = null;
+      monitor.watch(null);
+    }
+    $(".machine-back").hidden = !host;
+    $(".machine-title").textContent = host ? host.name : "Machines";
+    const report = $(".machine-report");
+    update(
+      report,
+      host ? monitor.inspect(host, active) : monitor.report(hosts, active),
+    );
+    drawCleaner(host);
+  }
+  const defaultCleanerPrompt = `Clean up {machine}. It may be slow, short on memory or low on disk space.
+
+1. Find what is using the CPU, memory and disk right now, and what has been running hot for a long time. Look for stuck processes, leftover dev servers and open ports, idle simulators or VMs, and large temporary files.
+2. Before you stop or delete anything, make sure it isn't in use. Other agents may be running builds, simulators or servers on this machine. Never stop T3 Code or an agent's session, and never delete files that are open or were changed in the last 24 hours.
+3. Stop or remove only what is clearly stuck or left over. If you aren't sure, leave it and tell me.
+4. End with a short report: what was causing the load, what you changed, what you left alone and why, and anything I should do myself.`;
+  const cleaner = () => (state.cleaner ??= {});
+  const canClean = () =>
+    typeof api.newThread === "function" ||
+    !!(api.threadCommands?.startTurn && api.run);
+  // Providers on that machine that can run now, with their models.
+  function providersOn(env) {
+    const config = store.get(api.config?.configValueAtom?.(env));
+    return (config?.providers || [])
+      .filter(
+        (p) =>
+          p.enabled !== false &&
+          p.isAvailable !== false &&
+          p.status !== "disabled" &&
+          p.models?.length,
+      )
+      .map((p) => ({
+        id: p.instanceId,
+        name: p.displayName || p.instanceId,
+        models: p.models.map((m) => ({ id: m.slug, name: m.name || m.slug })),
+        fallback: (p.models.find((m) => m.isDefault) || p.models[0]).slug,
+      }));
+  }
+  function cleanerChoice(env) {
+    const list = providersOn(env),
+      saved = cleaner();
+    const provider = list.find((p) => p.id === saved.provider) || list[0];
+    if (!provider) return null;
+    const model = provider.models.some((m) => m.id === saved.model)
+      ? saved.model
+      : provider.fallback;
+    return { provider, model };
+  }
+  function drawCleaner(host) {
+    let box = $(".machines .cleaner");
+    if (!host || !host.online || !canClean()) {
+      box?.remove();
+      cleanerFor = "";
+      return;
+    }
+    const list = providersOn(host.id);
+    const signature = JSON.stringify([host.id, host.name, list]);
+    if (box && cleanerFor === signature) return;
+    cleanerFor = signature;
+    const direct = !!(api.threadCommands?.startTurn && api.run);
+    const choice = cleanerChoice(host.id);
+    if (!box) {
+      box = document.createElement("section");
+      box.className = "cleaner";
+      $(".machines").append(box);
+    }
+    const options = (items, selected) =>
+      items
+        .map(
+          (i) =>
+            `<option value="${esc(i.id)}"${i.id === selected ? " selected" : ""}>${esc(i.name)}</option>`,
+        )
+        .join("");
+    box.innerHTML = `<div class="cleaner-head"><span class="cleaner-icon">${svg("clean")}</span><div><strong>Clean up ${esc(host.name)}</strong><small>An agent finds what's slowing this machine down and clears out what's stuck or left over.</small></div><button data-action="cleanerSettings" aria-expanded="false" title="Cleaner settings" aria-label="Cleaner settings">${svg("sliders")}</button></div>
+      <div class="cleaner-settings" hidden><label><span>Prompt <small>{machine} becomes the machine's name</small></span><textarea rows="9" spellcheck="false"></textarea></label><label class="cleaner-ask"><input type="checkbox"> Ask before running commands</label><button data-action="cleanerReset">Restore default prompt</button></div>
+      ${
+        direct && choice
+          ? `<div class="cleaner-pick"><select aria-label="Provider" data-pick="provider">${options(list, choice.provider.id)}</select><select aria-label="Model" data-pick="model">${options(choice.provider.models, choice.model)}</select></div>`
+          : ""
+      }
+      <button class="cleaner-start" data-action="clean">${svg("clean")}<span>${direct && choice ? "Start cleaner" : "Write cleaner session"}</span></button>`;
+    const text = box.querySelector("textarea");
+    text.value = cleaner().prompt ?? defaultCleanerPrompt;
+    text.oninput = () => {
+      if (text.value.trim() && text.value !== defaultCleanerPrompt)
+        cleaner().prompt = text.value;
+      else delete cleaner().prompt;
+      save();
+    };
+    const ask = box.querySelector(".cleaner-ask input");
+    ask.checked = !!cleaner().ask;
+    ask.onchange = () => {
+      cleaner().ask = ask.checked;
+      save();
+    };
+    for (const select of box.querySelectorAll("[data-pick]"))
+      select.onchange = () => {
+        cleaner()[select.dataset.pick] = select.value;
+        if (select.dataset.pick === "provider") {
+          const c = cleanerChoice(host.id);
+          cleaner().model = c.model;
+          box.querySelector('[data-pick="model"]').innerHTML = options(
+            c.provider.models,
+            c.model,
+          );
+        }
+        save();
+      };
+  }
+  // Starts the cleaner in the machine's scratch space and shows it in the
+  // quick view. Without T3's turn command it opens a draft to send by hand.
+  async function startCleaner(env, rect) {
+    const host = hostsNow.find((h) => h.id === env);
+    if (!host?.online) return;
+    const prompt = (cleaner().prompt ?? defaultCleanerPrompt).replaceAll(
+      "{machine}",
+      host.name,
+    );
+    const choice = cleanerChoice(env);
+    const scratchOf = async () => {
+      const scratch = store
+        .get(projects.projectsAtom)
+        .find((p) => p.environmentId === env && p.isScratch && !p.archivedAt);
+      const id = scratch?.id ?? (await api.scratch?.(env))?.id;
+      if (id == null) throw Error("No scratch space on " + host.name + ".");
+      return id;
+    };
+    if (!(api.threadCommands?.startTurn && api.run && choice)) {
+      try {
+        startSession(env, await scratchOf(), null, rect, "Scratch", prompt);
+      } catch (error) {
+        notify("Couldn’t start the cleaner. " + (error?.message || ""));
+      }
+      return;
+    }
+    const start = $(".cleaner-start");
+    if (start) start.disabled = true;
+    try {
+      const projectId = await scratchOf(),
+        threadId = crypto.randomUUID(),
+        createdAt = new Date().toISOString(),
+        title = "Clean up " + host.name,
+        modelSelection = { instanceId: choice.provider.id, model: choice.model },
+        runtimeMode = cleaner().ask ? "approval-required" : "full-access";
+      const result = await api.run(
+        store,
+        api.threadCommands.startTurn,
+        {
+          environmentId: env,
+          input: {
+            threadId,
+            message: {
+              messageId: crypto.randomUUID(),
+              role: "user",
+              attachments: [],
+              text: prompt,
+            },
+            modelSelection,
+            titleSeed: title,
+            runtimeMode,
+            interactionMode: "default",
+            bootstrap: {
+              createThread: {
+                projectId,
+                title,
+                modelSelection,
+                runtimeMode,
+                interactionMode: "default",
+                branch: null,
+                worktreePath: null,
+                createdAt,
+              },
+            },
+            createdAt,
+          },
+        },
+        { reportFailure: false },
+      );
+      if (result?._tag !== "Success")
+        throw Error(result?.cause?.message || result?.error?.message || "");
+      const ref = { environmentId: env, threadId };
+      openPeek(
+        { id: key(env, threadId), ref, title, host: host.name, project: "Scratch", state: "Running" },
+        rect,
+      );
+    } catch (error) {
+      notify("Couldn’t start the cleaner. " + (error?.message || ""));
+    } finally {
+      if (start) start.disabled = false;
+    }
+  }
   // On a project's frame everything is added to that project: sessions,
   // a terminal in its folder, and notes and previews that stay in the frame.
-  function canvasMenu(at, rect, f) {
-    const shells = canShell(api) && hostsNow.some((h) => h.online);
-    const starts = canStart() && hostsNow.some((h) => h.online);
-    const sessions = starts && !f ? sessionChoices(at, rect) : { items: [] };
+  // On a machine, sessions and terminals start on that machine.
+  function canvasMenu(at, rect, f, host) {
+    const up = host ? host.online : hostsNow.some((h) => h.online);
+    const shells = canShell(api) && up;
+    const starts = canStart() && up;
+    const sessions =
+      starts && !f ? sessionChoices(at, rect, host) : { items: [] };
+    const terminals = shells
+      ? host
+        ? terminalChoices(at, host)[0]
+        : { items: terminalChoices(at) }
+      : { items: [] };
     const here = f && hostsNow.some((h) => h.id === f.env && h.online);
     const project =
       f &&
       store
         .get(projects.projectsAtom)
         .find((p) => key(p.environmentId, p.id) === f.id);
-    const host = f && hostsNow.find((h) => h.id === f.env);
+    const frameHost = f && hostsNow.find((h) => h.id === f.env);
     return [
       f
         ? {
@@ -1391,7 +2396,7 @@ export function install(api) {
               startSession(f.env, JSON.parse(f.id)[1], at, rect, f.name),
           }
         : {
-            label: "New session",
+            label: host ? "New session on " + host.name : "New session",
             icon: "plus",
             disabled: !starts,
             items: sessions.items,
@@ -1418,19 +2423,42 @@ export function install(api) {
               addShell(
                 f.env,
                 project.workspaceRoot,
-                (host?.name || "") + " · " + f.name,
+                (frameHost?.name || "") + " · " + f.name,
                 at,
                 null,
                 f,
               ),
           }
         : {
-            label: "Terminal",
+            label: host ? "Terminal on " + host.name : "Terminal",
             icon: "command",
             disabled: !shells,
-            items: shells ? terminalChoices(at) : [],
+            items: terminals.items,
+            filter: terminals.filter,
           },
+      ...(host
+        ? [
+            "-",
+            {
+              label: "Machine details",
+              icon: "computer",
+              run: () => openMachine(host.id),
+            },
+            {
+              label: "Clean up this machine…",
+              icon: "clean",
+              disabled: !canClean() || !host.online,
+              run: () => openMachine(host.id, true),
+            },
+          ]
+        : []),
       "-",
+      {
+        label: "Arrange board",
+        icon: "arrange",
+        hint: "Tidy up",
+        run: () => arrangeBoard(),
+      },
       { label: "Fit graph", icon: "fit", hint: "F", run: () => actions.fit() },
       { label: "Actual size", icon: "search", hint: "0", run: () => actions.reset() },
       {
@@ -1462,6 +2490,17 @@ export function install(api) {
         icon: "pin",
         run: press("pin"),
       },
+      ...departMenu(n),
+      ...(n.project
+        ? [
+            {
+              label: "Project explorer",
+              icon: "folder",
+              hint: n.project,
+              run: () => openExplorer(n.projectKey),
+            },
+          ]
+        : []),
       "-",
     ];
     if (!n.native) {
@@ -1523,20 +2562,46 @@ export function install(api) {
       width: 160,
       height: 100,
     };
-    const card = e.target.closest(".node");
+    // The settle button offers to hide the thread instead.
+    const settleButton = e.target.closest('.node [data-action="settle"]');
+    if (settleButton) {
+      openMenu(e.clientX, e.clientY, departMenu(settleButton.closest(".node").box));
+      return;
+    }
+    let card = e.target.closest(".node"),
+      drawn = null;
+    if (!card && !e.target.closest(".tile,.hub,.frame .bar")) {
+      drawn = sketchedAt(e.clientX, e.clientY);
+      if (drawn) card = showCard(drawn.id);
+    }
     const frame = !card && e.target.closest(".frame");
-    let items = card ? cardMenu(card) : canvasMenu(at, rect, frame?.box);
+    const hub = !card && !frame && e.target.closest(".hub");
+    const host = hub && hostsNow.find((h) => h.id === hub.box.id);
+    let items = card
+      ? cardMenu(card)
+      : canvasMenu(at, rect, frame?.box, host || null);
     if (frame) {
       const folded =
         frame.querySelector(".bar button")?.getAttribute("aria-expanded") ===
         "false";
-      items.push("-", {
-        label: folded ? "Expand project" : "Collapse project",
-        icon: "expand",
-        run: () => frame.querySelector(".bar button").click(),
-      });
+      items.push(
+        "-",
+        {
+          label: "Project explorer",
+          icon: "folder",
+          hint: "Uncommitted work",
+          run: () => openExplorer(frame.box.id),
+        },
+        {
+          label: folded ? "Expand project" : "Collapse project",
+          icon: "expand",
+          run: () => frame.querySelector(".bar button").click(),
+        },
+      );
     }
     openMenu(e.clientX, e.clientY, items);
+    // Opening closed any earlier menu, which let go of its card.
+    if (drawn) menuCard = drawn.id;
   });
   window.addEventListener("blur", () => closeMenu());
 
@@ -1756,7 +2821,9 @@ export function install(api) {
       ];
     } else {
       // Back into its card, or a small fall-away if the card is gone.
-      const card = elements.get(peek.id)?.getBoundingClientRect();
+      const card =
+        elements.get(peek.id)?.getBoundingClientRect() ||
+        screenRect(cardIndex.get(peek.id));
       peek.animations = [
         fade,
         ...motion(origin3d(card || peek.from), "out", {
@@ -1796,6 +2863,7 @@ export function install(api) {
         (n) =>
           !n.native &&
           n.open !== false &&
+          n.listed !== false &&
           !onCanvas.has(n.id) &&
           !graph.nodes.has(n.parent) &&
           (!machine.value || n.env === machine.value) &&
@@ -1811,10 +2879,10 @@ export function install(api) {
     shelf.hidden = !rows.length && !hidden;
     const toggle = shelf.querySelector(".shelf-toggle");
     toggle.setAttribute("aria-expanded", String(!hidden));
-    toggle.title = hidden ? "Show open threads" : "Hide open threads";
+    toggle.title = hidden ? "Show hidden threads" : "Collapse hidden threads";
     update(
       toggle.querySelector("span"),
-      hidden ? rows.length + " open" : String(rows.length),
+      hidden ? rows.length + " hidden" : String(rows.length),
     );
     update(
       shelf.querySelector(".shelf-list"),
@@ -1835,6 +2903,7 @@ export function install(api) {
   // frame's cards. A project with no frame yet gets one at the drop point.
   // Returns where the card should fly from when it doesn't land at the drop.
   function settle(n, at) {
+    delete state.hidden?.[n.id];
     state.pins[n.id] = true;
     const spot = {
       x: Math.round(at.x - W / 2),
@@ -1911,6 +2980,7 @@ export function install(api) {
       x = fx + (tx - fx) * k;
       y = fy + (ty - fy) * k;
       transform();
+      paintNow();
       if (t < 1) glideRequest = requestAnimationFrame(step);
       else remember();
     };
@@ -1929,7 +2999,8 @@ export function install(api) {
     auto = false;
     save();
     render();
-    const el = elements.get(n.id);
+    // It may land outside the view: make it an element to animate it there.
+    const el = showCard(n.id);
     if (!el) return;
     if (from && !reduced()) {
       // Show where it went: the card flies from the drop point to its frame.
@@ -2142,25 +3213,169 @@ export function install(api) {
     save();
     render();
   }
+  // Creates or updates one board element.
+  function draw(id, cls, b, markup) {
+    let el = elements.get(id);
+    if (!el) {
+      el = document.createElement("div");
+      el.className = cls;
+      elements.set(id, el);
+      board.append(el);
+    }
+    el.box = b;
+    el.dataset.color = b.color;
+    place(el, b);
+    if (markup != null) update(el, markup);
+    return el;
+  }
+  // One thread card, from what the last render read.
+  function drawCard(n) {
+    const { projections, online, sources, feeds } = last;
+    const s = online.has(n.env) ? n.state : "Offline";
+    const info =
+      n.info ||
+      n.branch ||
+      (n.subCount ? n.subCount + " active subagents" : "");
+    const usage = usageFor(
+      projections.get(key(n.ref.environmentId, n.ref.threadId)),
+      n,
+    );
+    const badge = contextBadge(usage);
+    const connected = online.has(n.env)
+      ? sources(n)
+      : { browser: [], device: [] };
+    feeds.set(n.id, connected);
+    const pinned = !!state.pins[n.id];
+    const el = draw(n.id, "node", n);
+    el.card = true;
+    if (!el.firstChild) {
+      el.innerHTML = `<div class="meta"><span class="status"></span><time></time><button data-action="settle" class="settle" title="Settle · right-click to hide instead" aria-label="Settle" hidden>${svg("check")}</button>${button("open", "jump", "Open in T3 Code")}</div>
+          <strong tabindex="0" role="link"></strong><p></p><div class="foot"></div>
+          <div class="controls">${button("pin", "pin", "Pin to canvas")}${n.native ? "" : button("terminal", "command", "Session output") + button("git", "git", "Git changes") + button("preview", "preview", "Web preview")}${button("attach", "note", "Attach note")}${n.native ? "" : button("browser", "browser", "View browser") + button("device", "device", "View device")}<div class="badge"></div></div><div class="resize" title="Resize"></div><button class="notice" data-action="read" hidden>${svg("bell")}</button>`;
+      el.onclick = (e) => {
+        if (moved) return;
+        const b = e.target.closest("button"),
+          card = el.box;
+        if (b) {
+          const a = b.dataset.action;
+          if (a === "open") openFull(card);
+          else if (a === "settle") settleCard(card);
+          else if (a === "read") {
+            markRead(card);
+            render();
+          }
+          else if (a === "pin") {
+            if (state.pins[card.id]) {
+              delete state.pins[card.id];
+              delete state.grouped[card.id];
+              delete state.positions[card.id];
+              if (kept(state).has(card.id))
+                notify(
+                  "Linked panels keep this thread in Live until you close them.",
+                );
+            } else {
+              state.pins[card.id] = true;
+              keep(card);
+            }
+            save();
+            render();
+          } else openPanel(a === "attach" ? "note" : a, card);
+        } else if (e.target.closest(".foot span") && card.project)
+          openExplorer(card.projectKey);
+        else if (!e.target.closest(".resize,.badge"))
+          openPeek(card, el.getBoundingClientRect());
+      };
+      el.querySelector("strong").onkeydown = (e) => {
+        if (e.key === "Enter") e.target.click();
+      };
+    }
+    el.dataset.state = s;
+    el.classList.toggle("context", n.context);
+    const settleButton = el.querySelector(".settle"),
+      settleable = canSettle(n);
+    if (settleButton.hidden === settleable) settleButton.hidden = !settleable;
+    const notice = el.querySelector(".notice");
+    if (notice.hidden === !!n.unread) {
+      notice.hidden = !n.unread;
+      el.classList.toggle("unread", !!n.unread);
+    }
+    if (n.unread) {
+      notice.title =
+        (s === "Failed" ? "Failed" : "Finished") +
+        " since you last looked. Open to read, or click to dismiss";
+      notice.setAttribute("aria-label", notice.title);
+    }
+    el.classList.toggle("top-port", !!n.topPort);
+    el.title = [
+      n.title,
+      n.branch,
+      n.host,
+      "Click for quick view · Drag to pin",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    update(
+      el.querySelector(".status"),
+      "<i></i>" + esc(s) + (n.unread ? "<em>New</em>" : ""),
+    );
+    update(
+      el.querySelector("time"),
+      ago(live(s) ? n.started || n.updated : n.updated),
+    );
+    update(el.querySelector("strong"), esc(n.title));
+    update(el.querySelector("p"), esc(info));
+    update(
+      el.querySelector(".foot"),
+      `${svg(n.parent ? "child" : "folder")}<span>${esc(n.project || (n.parent ? "Subagent" : "No project"))}</span><small>${esc(model(n.model))}</small>`,
+    );
+    update(el.querySelector(".badge"), badge);
+    for (const b of el.querySelectorAll(".controls button")) {
+      const a = b.dataset.action;
+      if (a === "pin") {
+        b.title = pinned ? "Unpin and reset position" : "Pin to canvas";
+        b.setAttribute("aria-label", b.title);
+      }
+      if (isScreen(a)) {
+        const count = connected[a].length;
+        b.hidden = !count;
+        b.title =
+          "View " + a + (count > 1 ? " (" + count + ")" : "") + " on canvas";
+        b.setAttribute("aria-label", b.title);
+      }
+      const type = a === "attach" ? "note" : a;
+      b.setAttribute(
+        "aria-pressed",
+        String(
+          a === "pin"
+            ? pinned
+            : (pop?.owner === n.id && pop.type === type) ||
+              !!pinnedFor(type, n.id),
+        ),
+      );
+      if (a === "attach") {
+        const noted = hasNote(noteFor(n.id));
+        b.classList.toggle("noted", noted);
+        b.title = pinnedFor("note", n.id)
+          ? "Show note"
+          : noted
+            ? "Open note"
+            : "Attach note";
+        b.setAttribute("aria-label", b.title);
+      }
+    }
+  }
   function drawSurface(graph, projections, online) {
     const used = new Set();
-    function draw(id, cls, b, markup) {
-      let el = elements.get(id);
-      if (!el) {
-        el = document.createElement("div");
-        el.className = cls;
-        elements.set(id, el);
-        board.append(el);
-      }
-      el.box = b;
-      used.add(id);
-      el.dataset.color = b.color;
-      place(el, b);
-      if (markup != null) update(el, markup);
-      return el;
-    }
-    drawWires();
+    last = {
+      graph,
+      projections,
+      online,
+      sources: screens.sync(graph.hosts),
+      feeds: new Map(),
+    };
+    const { sources, feeds } = last;
     for (const g of surface.hubs) {
+      used.add("host:" + g.id);
       draw(
         "host:" + g.id,
         "hub",
@@ -2169,6 +3384,7 @@ export function install(api) {
       );
     }
     for (const f of surface.frames) {
+      used.add("group:" + f.id);
       const el = draw(
         "group:" + f.id,
         "frame",
@@ -2183,140 +3399,25 @@ export function install(api) {
         render();
       };
     }
-    const sources = screens.sync(graph.hosts);
-    const feeds = new Map();
-    for (const n of surface.cards) {
-      const s = online.has(n.env) ? n.state : "Offline";
-      const info =
-        n.info ||
-        n.branch ||
-        (n.subCount ? n.subCount + " active subagents" : "");
-      const usage = usageFor(
-        projections.get(key(n.ref.environmentId, n.ref.threadId)),
-        n,
-      );
-      const badge = contextBadge(usage);
-      const connected = online.has(n.env)
-        ? sources(n)
-        : { browser: [], device: [] };
-      feeds.set(n.id, connected);
-      const pinned = !!state.pins[n.id];
-      const el = draw(n.id, "node", n);
-      if (!el.firstChild) {
-        el.innerHTML = `<div class="meta"><span class="status"></span><time></time>${button("open", "jump", "Open in T3 Code")}</div>
-          <strong tabindex="0" role="link"></strong><p></p><div class="foot"></div>
-          <div class="controls">${button("pin", "pin", "Pin to canvas")}${n.native ? "" : button("terminal", "command", "Session output") + button("git", "git", "Git changes") + button("preview", "preview", "Web preview")}${button("attach", "note", "Attach note")}${n.native ? "" : button("browser", "browser", "View browser") + button("device", "device", "View device")}<div class="badge"></div></div><div class="resize" title="Resize"></div><button class="notice" data-action="read" hidden>${svg("bell")}</button>`;
-        el.onclick = (e) => {
-          if (moved) return;
-          const b = e.target.closest("button"),
-            card = el.box;
-          if (b) {
-            const a = b.dataset.action;
-            if (a === "open") openFull(card);
-            else if (a === "read") {
-              markRead(card);
-              render();
-            }
-            else if (a === "pin") {
-              if (state.pins[card.id]) {
-                delete state.pins[card.id];
-                delete state.grouped[card.id];
-                delete state.positions[card.id];
-                if (kept(state).has(card.id))
-                  notify(
-                    "Linked panels keep this thread in Live until you close them.",
-                  );
-              } else {
-                state.pins[card.id] = true;
-                keep(card);
-              }
-              save();
-              render();
-            } else openPanel(a === "attach" ? "note" : a, card);
-          } else if (!e.target.closest(".resize,.badge"))
-            openPeek(card, el.getBoundingClientRect());
-        };
-        el.querySelector("strong").onkeydown = (e) => {
-          if (e.key === "Enter") e.target.click();
-        };
+    // Large boards: only the cards in or near the view, or none when the
+    // canvas draws them. Small boards: every card.
+    const { ids } = wanted();
+    for (const n of surface.cards)
+      if (ids.has(n.id)) {
+        drawCard(n);
+        used.add(n.id);
       }
-      el.dataset.state = s;
-      el.classList.toggle("context", n.context);
-      const notice = el.querySelector(".notice");
-      if (notice.hidden === !!n.unread) {
-        notice.hidden = !n.unread;
-        el.classList.toggle("unread", !!n.unread);
-      }
-      if (n.unread) {
-        notice.title =
-          (s === "Failed" ? "Failed" : "Finished") +
-          " since you last looked. Open to read, or click to dismiss";
-        notice.setAttribute("aria-label", notice.title);
-      }
-      el.classList.toggle("top-port", !!n.topPort);
-      el.title = [
-        n.title,
-        n.branch,
-        n.host,
-        "Click for quick view · Drag to pin",
-      ]
-        .filter(Boolean)
-        .join("\n");
-      update(el.querySelector(".status"), "<i></i>" + esc(s));
-      update(
-        el.querySelector("time"),
-        ago(live(s) ? n.started || n.updated : n.updated),
-      );
-      update(el.querySelector("strong"), esc(n.title));
-      update(el.querySelector("p"), esc(info));
-      update(
-        el.querySelector(".foot"),
-        `${svg(n.parent ? "child" : "folder")}<span>${esc(n.project || (n.parent ? "Subagent" : "No project"))}</span><small>${esc(model(n.model))}</small>`,
-      );
-      update(el.querySelector(".badge"), badge);
-      for (const b of el.querySelectorAll(".controls button")) {
-        const a = b.dataset.action;
-        if (a === "pin") {
-          b.title = pinned ? "Unpin and reset position" : "Pin to canvas";
-          b.setAttribute("aria-label", b.title);
-        }
-        if (isScreen(a)) {
-          const count = connected[a].length;
-          b.hidden = !count;
-          b.title =
-            "View " + a + (count > 1 ? " (" + count + ")" : "") + " on canvas";
-          b.setAttribute("aria-label", b.title);
-        }
-        const type = a === "attach" ? "note" : a;
-        b.setAttribute(
-          "aria-pressed",
-          String(
-            a === "pin"
-              ? pinned
-              : (pop?.owner === n.id && pop.type === type) ||
-                !!pinnedFor(type, n.id),
-          ),
-        );
-        if (a === "attach") {
-          const noted = hasNote(noteFor(n.id));
-          b.classList.toggle("noted", noted);
-          b.title = pinnedFor("note", n.id)
-            ? "Show note"
-            : noted
-              ? "Open note"
-              : "Attach note";
-          b.setAttribute("aria-label", b.title);
-        }
-      }
-    }
     function refresh(el, type, owner) {
       const n = graph.nodes.get(owner),
         body = el.querySelector(".body");
       update(el.querySelector(".bar small"), esc(n?.title || ""));
+      const found =
+        feeds.get(owner) || (n && online.has(n.env) ? sources(n) : null);
       el.screen?.sync(
         n?.ref,
-        feeds.get(owner)?.[type] ||
-          (n && online.has(n.env) ? sources(n)[type] : []),
+        type === "device"
+          ? [...(found?.device || []), ...(found?.nearby || [])]
+          : found?.[type] || [],
       );
       if (type === "terminal") {
         const output = activity(projections.get(owner));
@@ -2341,16 +3442,17 @@ export function install(api) {
         tileTools(el, t);
         const body = el.querySelector(".body");
         if (t.type === "shell")
-          el.shell = shellPanel(body, api, t, state.shellTheme || "dark");
+          el.shell = shellPanel(body, api, t, state.shellTheme || appTheme);
         else if (t.owner) mountPanel(el, t.type, t.owner);
         else if (t.type === "preview")
-          previewPanel(body, t, save, machineOf(t.env || t.frame));
+          previewPanel(body, t, save, previewWhere(null, t));
         else notePanel(body, t, save, notify, button);
       }
+      used.add(t.id);
       const el = draw(t.id, "tile", b);
       if (t.type === "shell") {
         // One switch for every terminal, light or dark.
-        const theme = state.shellTheme || "dark";
+        const theme = state.shellTheme || appTheme;
         if (el.themeName !== theme) {
           el.themeName = theme;
           el.classList.toggle("light", theme === "light");
@@ -2374,11 +3476,15 @@ export function install(api) {
         elements.delete(id);
         leaving.delete(id);
       }
+    cancelAnimationFrame(paintFrame);
+    paintFrame = 0;
+    paint();
   }
 
   trigger.onclick = () => {
     if (dialog.open) return;
     dialog.showModal();
+    void checkUpdate();
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey) || "{}");
       // Project frames used to have a separate free layout. They now sit
@@ -2423,6 +3529,8 @@ export function install(api) {
     for (const s of subscriptions.values()) s.stop();
     subscriptions.clear();
     monitor.close();
+    closeExplorer();
+    viewing = null;
     $(".machines").hidden = true;
     update($(".machine-report"), "");
     $('header [data-action="machines"]').setAttribute("aria-pressed", "false");
@@ -2477,18 +3585,32 @@ export function install(api) {
       restore();
       render();
     },
-    machines: (b) => {
-      if (!$(".quota").hidden) actions.usage();
-      const p = $(".machines");
-      p.hidden = b?.closest(".hub") ? false : !p.hidden;
-      $('header [data-action="machines"]').setAttribute(
-        "aria-pressed",
-        String(!p.hidden),
-      );
-      render();
+    machines: () => {
+      if ($(".machines").hidden) showMachines(null);
+      else hideMachines();
     },
+    machine: (b) => {
+      const id = b.closest(".hub")?.box?.id;
+      if (id) openMachine(id);
+    },
+    machinesBack: () => showMachines(null),
+    update: () => startUpdate(),
+    clean: (b) => startCleaner(viewing, b.getBoundingClientRect()),
+    cleanerSettings: (b) => {
+      const open = b.getAttribute("aria-expanded") !== "true";
+      b.setAttribute("aria-expanded", String(open));
+      $(".cleaner-settings").hidden = !open;
+      if (open) $(".cleaner-settings textarea").focus({ preventScroll: true });
+    },
+    cleanerReset: () => {
+      delete cleaner().prompt;
+      $(".cleaner-settings textarea").value = defaultCleanerPrompt;
+      save();
+    },
+    explorer: () => closeExplorer(),
     usage: () => {
       if (!$(".machines").hidden) actions.machines();
+      closeExplorer();
       const p = $(".quota");
       p.hidden = !p.hidden;
       if (!p.hidden) setReportMode("weekly");
@@ -2532,9 +3654,12 @@ export function install(api) {
       render();
       return;
     }
-    if (b.dataset.gpu) {
-      monitor.toggle(b.dataset.gpu);
-      render();
+    if (b.dataset.machine) {
+      openMachine(b.dataset.machine);
+      return;
+    }
+    if (b.dataset.probe) {
+      monitor.retry(b.dataset.probe);
       return;
     }
     if (b.dataset.action) actions[b.dataset.action]?.(b);
@@ -2581,6 +3706,10 @@ export function install(api) {
         actions.attention();
         return;
       }
+      if (exploring) {
+        closeExplorer();
+        return;
+      }
       if (!$(".machines").hidden) {
         actions.machines();
         return;
@@ -2589,10 +3718,7 @@ export function install(api) {
         actions.usage();
         return;
       }
-      if (search.value) {
-        search.value = "";
-        search.oninput();
-      } else dialog.close();
+      dialog.close();
       return;
     }
     if (
@@ -2602,10 +3728,6 @@ export function install(api) {
       e.altKey
     )
       return;
-    if (e.key === "/") {
-      e.preventDefault();
-      search.focus();
-    }
     if (e.key === "f") actions.fit();
     if (e.key === "+" || e.key === "=") actions.plus();
     if (e.key === "-") actions.minus();
@@ -2658,17 +3780,22 @@ export function install(api) {
       else resizePanel(false);
       return;
     }
-    const el = e.target
-      .closest(".node,.tile,.frame .bar")
-      ?.closest(".node,.tile,.frame");
+    let el = e.target
+      .closest(".node,.tile,.frame .bar,.hub")
+      ?.closest(".node,.tile,.frame,.hub");
+    // A card the canvas draws becomes an element, to drag or click.
+    const sketchedCard = !el && sketchedAt(e.clientX, e.clientY);
+    if (sketchedCard) el = showCard(sketchedCard.id);
     const b = el?.box;
     const kind = !el
       ? null
       : el.matches(".frame")
         ? "frame"
-        : el.matches(".tile")
-          ? "tile"
-          : "card";
+        : el.matches(".hub")
+          ? "hub"
+          : el.matches(".tile")
+            ? "tile"
+            : "card";
     drag = {
       id: e.pointerId,
       x: e.clientX,
@@ -2680,6 +3807,9 @@ export function install(api) {
       kind,
       start: b && geometry(b),
       resize: e.target.matches(".resize"),
+      // A click on a project's name opens its explorer.
+      projectName: !!e.target.closest(".frame .bar strong"),
+      sketched: !!sketchedCard,
       // Where the object is measured from, fixed for the whole drag.
       origin:
         kind === "frame" ? { ...b.origin } : kind === "card" ? origin(b) : null,
@@ -2692,12 +3822,43 @@ export function install(api) {
         kind === "tile" && state.tiles[b.id]?.frame
           ? surface.frames.find((f) => f.id === state.tiles[b.id].frame)
           : null,
+      // A machine carries its threads and frames, including those placed
+      // by hand.
+      cards:
+        kind === "hub"
+          ? surface.cards.filter((n) => n.env === b.id).map((n) => n.id)
+          : null,
+      frames:
+        kind === "hub"
+          ? surface.frames.filter((f) => f.env === b.id).map((f) => f.id)
+          : null,
     };
   };
   // Write a drag's result into a board. The live preview writes into a copy
   // every frame. Releasing writes the same result into the saved board.
   function commit(target, d, final) {
     const { b, g, start } = d;
+    if (d.kind === "hub") {
+      const dx = g.x - start.x,
+        dy = g.y - start.y,
+        shift = (o) => ({ ...o, x: o.x + dx, y: o.y + dy });
+      const spots = target.projects ? "groupedHubs" : "hubs";
+      target[spots] = { ...target[spots], [b.id]: { x: g.x, y: g.y } };
+      if (target.projects) {
+        for (const id of d.frames) {
+          if (state.frames[id]) target.frames[id] = shift(state.frames[id]);
+          if (state.collapsed[id]?.x != null)
+            target.collapsed[id] = shift(state.collapsed[id]);
+        }
+        // Cards in a frame are measured from it. Loose ones are absolute.
+        for (const id of d.cards)
+          if (state.grouped[id] && state.grouped[id].frame == null)
+            target.grouped[id] = shift(state.grouped[id]);
+      } else
+        for (const id of d.cards)
+          if (state.positions[id]) target.positions[id] = shift(state.positions[id]);
+      return;
+    }
     if (d.kind === "frame") {
       target.frames[b.id] = {
         ...target.frames[b.id],
@@ -2753,9 +3914,13 @@ export function install(api) {
       frames: { ...state.frames },
       tiles: { ...state.tiles },
       collapsed: { ...state.collapsed },
+      hubs: { ...state.hubs },
+      groupedHubs: { ...state.groupedHubs },
     };
     commit(next, drag, false);
-    surface = arrange(arranged.filtered, next, arranged.nodes, arranged.query);
+    setSurface(
+      arrange(arranged.filtered, next, arranged.nodes, arranged.query),
+    );
     const move = (id, box) => {
       const el = elements.get(id);
       if (!el) return;
@@ -2766,7 +3931,8 @@ export function install(api) {
     for (const f of surface.frames) move("group:" + f.id, f);
     for (const n of surface.cards) move(n.id, n);
     for (const t of surface.tiles) move(t.id, t);
-    drawWires();
+    // Cards that make room may move into view; the canvases follow too.
+    paintNow();
     placePanel();
   }
   dialog.onpointermove = (e) => {
@@ -2803,6 +3969,11 @@ export function install(api) {
     previewRequest = 0;
     // A click on empty canvas dismisses the popover. Panning keeps it open.
     if (!moved && !d.el) closePanel();
+    // A click on a machine shows its details.
+    if (!moved && d.kind === "hub") openMachine(d.b.id);
+    if (!moved && d.kind === "frame" && d.projectName) openExplorer(d.b.id);
+    // A click on a card the canvas drew opens it, as a click on a card does.
+    if (!moved && d.sketched) openPeek(d.b, d.el.getBoundingClientRect());
     dialog.classList.remove("panning");
     if (moved && d.el) {
       d.el.classList.remove("moving");

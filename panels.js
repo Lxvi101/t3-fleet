@@ -26,6 +26,33 @@ export function previewURL(input) {
     return null;
   }
 }
+// localhost addresses a thread mentioned, newest first: links in the agent's
+// messages, dev server banners in command output, and --port flags.
+const local =
+  /\b(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{2,5})(\/[^\s"'`<>()[\]{}|\\^]*)?/gi;
+const portFlag = /(?:--port|-p)[= ](\d{4,5})\b/g;
+const text = (v) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
+export function citedURLs(projection, limit = 6) {
+  const found = [];
+  const add = (port, path = "/") => {
+    if (!(+port > 0 && +port < 65536)) return;
+    const url = previewURL("localhost:" + port + path.replace(/[.,;:!?'"]+$/, ""));
+    if (url && !found.includes(url)) found.push(url);
+  };
+  const items = projection?.visibleTurnItems || [];
+  for (let i = items.length - 1; i >= 0 && found.length < limit; i--) {
+    const item = items[i]?.item || {};
+    const all = [item.text, item.input, item.output, item.result, item.arguments]
+      .map(text)
+      .join("\n")
+      .slice(-40000)
+      .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
+    for (const m of [...all.matchAll(local)].reverse()) add(m[1], m[2]);
+    if (item.type === "command_execution")
+      for (const m of [...text(item.input).matchAll(portFlag)].reverse()) add(m[1]);
+  }
+  return found.slice(0, limit);
+}
 export function activity(projection) {
   const lines = [];
   for (const { item } of (projection?.visibleTurnItems || []).slice(-100)) {
@@ -167,9 +194,10 @@ export function previewPanel(el, tile, save, where = {}) {
   const remote = !!where.env && !!globalThis.window?.desktopBridge?.preview?.forwardPort;
   const place = where.host || "this Mac";
   el.innerHTML =
-    '<form><input aria-label="Preview URL" placeholder="localhost:5173" autocomplete="off" spellcheck="false"><button>Load</button></form><small></small>';
+    '<form><input aria-label="Preview URL" placeholder="localhost:5173" autocomplete="off" spellcheck="false"><button>Load</button></form><div class="suggest" role="list" aria-label="Suggested addresses" hidden></div><small></small>';
   const form = el.querySelector("form"),
     input = form.querySelector("input"),
+    chips = el.querySelector(".suggest"),
     hint = el.querySelector("small"),
     idle = () =>
       remote
@@ -191,6 +219,7 @@ export function previewPanel(el, tile, save, where = {}) {
       return;
     }
     input.value = url;
+    where.used?.(url);
     if (tile.url !== url) {
       tile.url = url;
       save();
@@ -234,7 +263,41 @@ export function previewPanel(el, tile, save, where = {}) {
     input.setCustomValidity("");
     form.querySelector("button").textContent = "Load";
   };
-  if (tile.url && previewURL(tile.url)) load();
+  // Suggestions: what's running there now, what the agent mentioned and
+  // what you opened before. One click loads it.
+  let suggested = [];
+  const why = { running: "running", cited: "agent", recent: "recent" };
+  function show(list) {
+    suggested = list || [];
+    chips.hidden = !suggested.length;
+    if (suggested.length && !el.querySelector("iframe") && !hint.classList.contains("error"))
+      hint.textContent = remote
+        ? `Pick a suggestion, or enter a localhost address on ${place}.`
+        : "Pick a suggestion, or enter a local address.";
+    chips.innerHTML = suggested
+      .slice(0, 6)
+      .map((s) => {
+        const u = new URL(s.url),
+          label = ":" + u.port + (u.pathname === "/" ? "" : u.pathname);
+        const tags = s.tags.map((t) => why[t]).filter(Boolean);
+        return `<button type="button" role="listitem" data-url="${esc(s.url)}" class="${s.tags.includes("running") ? "up" : ""}" title="${esc([s.url, s.name, ...tags].filter(Boolean).join(" · "))}"><i></i><b>${esc(label)}</b><small>${esc([s.name, ...tags.filter((t) => t !== "running" || !s.name)].filter(Boolean).join(" · "))}</small></button>`;
+      })
+      .join("");
+  }
+  chips.onclick = (e) => {
+    const b = e.target.closest("button[data-url]");
+    if (!b) return;
+    input.value = b.dataset.url;
+    input.setCustomValidity("");
+    load();
+  };
+  const first = !(tile.url && previewURL(tile.url));
+  where.suggest?.((list) => {
+    show(list);
+    // Nothing chosen yet: offer the likeliest address.
+    if (first && !input.value && list[0]) input.placeholder = list[0].url.replace(/^http:\/\//, "").replace(/\/$/, "");
+  });
+  if (!first) load();
 }
 async function screenshot(file) {
   if (

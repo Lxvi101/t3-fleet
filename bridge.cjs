@@ -3,7 +3,40 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-module.exports = function attach(directory, revision, html) {
+// Pull T3's provider logos out of its client bundle: driver -> svg markup.
+function providerIcons(code) {
+  const map = code.match(/\{(\[[\w$]+\.make\(`codex`\)\]:[\w$]+(?:,\[[\w$]+\.make\(`\w+`\)\]:[\w$]+)+)\}/);
+  if (!map) return {};
+  const colors = {};
+  const accent = code.match(/\{(\[[\w$]+\.make\(`claudeAgent`\)\]:`#[\da-f]{6}`(?:,\[[\w$]+\.make\(`\w+`\)\]:`#[\da-f]{6}`)*)\}/i);
+  for (const [, d, c] of accent?.[1].matchAll(/make\(`(\w+)`\)\]:`(#[\da-f]{6})`/gi) || []) colors[d] = c;
+  const esc = (s) => s.replace(/[$]/g, "\\$&");
+  const icons = {};
+  for (const [, driver, name] of map[1].matchAll(/make\(`(\w+)`\)\]:([\w$]+)/g)) {
+    const start = code.search(new RegExp("[,; ]" + esc(name) + "=e=>\\{"));
+    if (start < 0) continue;
+    const end = code.indexOf("viewBox:`", start);
+    if (end < 0 || end - start > 60000) continue;
+    const viewBox = code.slice(end + 9, code.indexOf("`", end + 9));
+    const body = code.slice(start, end);
+    const fill = body.match(/fill-\[(#[\da-f]{6})\]/i)?.[1];
+    let inner = "";
+    for (const m of body.matchAll(/jsx\)\(`path`,\{((?:fillRule:`\w+`,clipRule:`\w+`,)?)d:`([^`]+)`/g)) {
+      const rule = m[1] ? ' fill-rule="evenodd" clip-rule="evenodd"' : "";
+      inner += `<path${rule} d="${m[2]}"/>`;
+    }
+    const href = body.match(/jsx\)\(`image`,\{href:([\w$]+),width:`(\d+)`,height:`(\d+)`/);
+    if (href) {
+      const src = code.match(new RegExp("[,; ]" + esc(href[1]) + "=`(data:image/(?:png|svg\\+xml|webp);base64,[A-Za-z0-9+/=]+)`"))?.[1];
+      if (src) inner += `<image href="${src}" width="${href[2]}" height="${href[3]}"/>`;
+    }
+    if (!inner || !/^[\d.\s-]+$/.test(viewBox)) continue;
+    icons[driver] = { svg: `<svg viewBox="${viewBox}" fill="currentColor" aria-hidden="true">${inner}</svg>`, color: fill || colors[driver] || null };
+  }
+  return icons;
+}
+
+module.exports = function attach(directory, revision, html, fleetVersion = "") {
   const assets = path.join(directory, "assets");
   const files = fs.readdirSync(assets);
   const main = files.find((f) => /^main-[\w-]+\.js$/.test(f));
@@ -87,6 +120,29 @@ module.exports = function attach(directory, revision, html) {
   )?.[1];
   const gpu =
     terminal && run ? "terminal: deps." + terminal + ", run: " + run + "," : "";
+  // The cleaner starts a thread with a first message, as T3's composer does.
+  // Optional: without it Fleet opens a draft with the prompt instead.
+  let commands = "";
+  try {
+    const local = chat.match(/\(([\w$]+)\.startTurn,/)?.[1];
+    const names = chat.match(
+      new RegExp('import\\{([^}]*)\\}from"\\./' + chunk.replace(/[.-]/g, "\\$&") + '"'),
+    )?.[1];
+    const exported = names
+      ?.split(",")
+      .map((s) => s.trim().split(/\s+as\s+/))
+      .find(([e, l = e]) => l === local)?.[0];
+    const shipped = deps
+      .slice(deps.lastIndexOf("export{"))
+      .match(new RegExp("[,{][\\w$]+ as " + escaped(exported) + "[,}]"));
+    if (run && exported && shipped)
+      commands = "threadCommands: deps." + exported + ",";
+  } catch {}
+  // Provider logos for the usage rings, as T3 draws them. Optional.
+  let icons = {};
+  try {
+    icons = providerIcons(deps);
+  } catch {}
   // Canvas terminals reuse the renderer from T3's sign-in terminal. Optional:
   // without it Fleet hides the terminal option.
   let shell = "";
@@ -236,7 +292,8 @@ module.exports = function attach(directory, revision, html) {
     previews: ${previews}, runtimeId: ${runtimeId},
     loadBrowser: () => import("./${browser.file}").then(m => ({access:m.${browserAccess}, painter:m.${painter}, connect:m.${connect}})),
     devices: server.${devices}, deviceAccess: server.${deviceAccess}, loadDevice: () => import("./${device.file}"),
-    ${gpu} ${shell} ${sessions} status: ${status}, router: ${router}, families: ${families}, config: ${config}, git: deps.${git}, detail: deps.${exported} })
+    fleetVersion: ${JSON.stringify(fleetVersion)}, providerIcons: ${JSON.stringify(icons)},
+    ${gpu} ${commands} ${shell} ${sessions} status: ${status}, router: ${router}, families: ${families}, config: ${config}, git: deps.${git}, detail: deps.${exported} })
 ).catch(error => console.error("Fleet unavailable", error));
 `;
   fs.appendFileSync(file, link);
