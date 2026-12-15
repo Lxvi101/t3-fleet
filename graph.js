@@ -127,6 +127,7 @@ export function readGraph(api, projections = new Map()) {
       project: project?.isScratch ? "" : project?.title || "",
       projectKey,
       cwd: t.worktreePath || project?.workspaceRoot,
+      worktree: !!t.worktreePath && t.worktreePath !== project?.workspaceRoot,
       pr:
         t.linkedPullRequest || t.branchPullRequest || raw?.pullRequests?.at(-1),
       provider: t.modelSelection?.instanceId || t.providerInstanceId,

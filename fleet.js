@@ -44,6 +44,7 @@ import { screenPanel, screenSources } from "./screens.js";
 import { shellPanel, newShell, canShell } from "./shell.js";
 import { drawWires, drawCards, cardAt, setLight } from "./lod.js";
 import { followTheme } from "./theme.js";
+import { worktrees } from "./worktree.js";
 const isScreen = (type) => type === "browser" || type === "device";
 const paths = {
   refresh: '<path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/>',
@@ -86,6 +87,9 @@ const paths = {
   child: '<path d="M5 4v8q0 4 4 4h10m-5-5 5 5-5 5"/>',
   spark: '<path d="M3 12h4l3-9 4 18 3-9h4"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  merge:
+    '<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M6 7.5v9M7.5 7q2 5 8 5"/>',
   arrange:
     '<rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/>',
   clean:
@@ -293,6 +297,12 @@ export function install(api) {
   const usagePanelView = usagePanel(api, queue);
   const screens = screenSources(api, queue);
   const monitor = resources(api, queue);
+  // The folder each thread works in, and merging a worktree back.
+  const places = worktrees(api, queue, notify, {
+    host: (env) => hostsNow.find((h) => h.id === env)?.name || "",
+    config: (env) => store.get(api.config?.configValueAtom?.(env)),
+    icon: svg,
+  });
   const gitSubs = new Map();
   function watchGit(nodes, online) {
     const wanted = new Map();
@@ -1265,6 +1275,13 @@ export function install(api) {
   }
   function mountPanel(el, type, owner) {
     const body = el.querySelector(".body");
+    if (type === "git")
+      body.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-git]");
+        if (!b || b.disabled) return;
+        e.stopPropagation();
+        places.act(b.dataset.git, last?.graph.nodes.get(owner));
+      });
     if (isScreen(type)) el.screen = screenPanel(body, api, type);
     if (type === "preview") {
       const tile = { url: state.previews[owner] };
@@ -3584,6 +3601,10 @@ export function install(api) {
         b.title = pinned ? "Unpin and reset position" : "Pin to canvas";
         b.setAttribute("aria-label", b.title);
       }
+      if (a === "git") {
+        b.title = places.label(n);
+        b.setAttribute("aria-label", b.title);
+      }
       if (isScreen(a)) {
         const count = connected[a].length;
         b.hidden = !count;
@@ -3680,7 +3701,11 @@ export function install(api) {
       }
       if (type === "git") {
         const sub = n && gitSubs.get(key(n.env, n.cwd));
-        update(body, gitContent(n || {}, sub ? store.get(sub.atom) : null));
+        update(
+          body,
+          places.content(n, !!n && online.has(n.env)) +
+            gitContent(n || {}, sub ? store.get(sub.atom) : null),
+        );
       }
     }
     for (const b of surface.tiles) {
@@ -3780,6 +3805,7 @@ export function install(api) {
     for (const s of subscriptions.values()) s.stop();
     subscriptions.clear();
     monitor.close();
+    places.close();
     closeExplorer();
     viewing = null;
     $(".machines").hidden = true;

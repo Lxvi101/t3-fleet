@@ -86,6 +86,7 @@ try {
     "update",
     "lod",
     "theme",
+    "worktree",
   ];
   for (const id of ["fleet", ...modules]) {
     const code = fs.readFileSync(path.join(__dirname, id + ".js"), "utf8");

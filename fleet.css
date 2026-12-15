@@ -989,6 +989,71 @@
   margin: 6px 0;
   color: var(--fleet-muted);
 }
+/* Git panel: the folder the thread works in, and merging a worktree back. */
+#t3-fleet .wt {
+  display: grid;
+  gap: 8px;
+  padding-bottom: 12px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+#t3-fleet .wt .ex-head > div {
+  flex: 1;
+}
+#t3-fleet .wt-tools {
+  display: flex;
+  gap: 2px;
+  flex: none;
+}
+#t3-fleet .wt-tools button,
+#t3-fleet .wt-merge button {
+  height: 26px;
+  padding: 0 8px;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--fleet-muted);
+  border: 1px solid #ffffff14;
+}
+#t3-fleet .wt-tools button[data-git="copy"] {
+  width: 26px;
+  padding: 0;
+}
+#t3-fleet .wt-tools svg,
+#t3-fleet .wt-merge button svg {
+  width: 14px;
+  height: 14px;
+}
+#t3-fleet .wt-merge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+#t3-fleet .wt-merge .ex-state {
+  flex: 1;
+  min-width: 0;
+}
+#t3-fleet .wt-merge button {
+  color: #f4f4ef;
+  background: #ffffff0c;
+}
+#t3-fleet .wt-merge button.confirm,
+#t3-fleet .wt-merge button.confirm:hover {
+  color: #101110;
+  background: #86dcb5;
+  border-color: transparent;
+}
+#t3-fleet .wt-merge button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#t3-fleet .wt .ex-hint b {
+  font-weight: 600;
+  color: #d4d6d3;
+}
+#t3-fleet .wt .ex-hint.warn {
+  color: #f2c274;
+}
 #t3-fleet .delta,
 #t3-fleet .window {
   display: flex;

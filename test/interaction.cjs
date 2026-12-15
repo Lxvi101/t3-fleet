@@ -389,6 +389,12 @@ window.rows=rows;
     const still = await layout();
     await root.getByLabel("Git changes").click();
     await page.locator(".pop.git").getByText("src/board.ts").waitFor();
+    // Where the thread works: its folder, on which machine, and a copy button.
+    assert.match(
+      await page.locator(".pop.git .wt .ex-head").innerText(),
+      /example\s+Project folder · MacBook Pro/,
+    );
+    assert.ok(await page.locator('.pop.git [data-git="copy"]').isVisible());
     assert.deepEqual(await layout(), still);
     await page.getByLabel("Expand panel").click();
     assert.ok(await page.locator(".pop.expanded").isVisible());
