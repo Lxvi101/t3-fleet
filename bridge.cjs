@@ -62,12 +62,7 @@ module.exports = function attach(directory, revision, html, fleetVersion = "") {
     /=([\w$]+)\.load\(\);if\([\w$]+\)\{let [\w$]+=[\w$]+\.routesById/,
   );
   const families = match(js, /,([\w$]+)\.familyAtom\([\w$]+\.environmentId,/);
-  const chunk = match(js, /from.\.\/(collapsible-[\w-]+\.js)/);
-  const deps = fs.readFileSync(path.join(assets, chunk), "utf8");
-  const detail = match(
-    deps,
-    /([\w$]+)\.quietThreadAtom\([\w$]+\)\)\?\.projection\.subagents/,
-  );
+  const { chunk, deps, detail } = findSharedChunk(assets, js);
   const exported = match(
     deps,
     new RegExp("[,{]" + detail.replaceAll("$", "\\$") + " as ([\\w$]+)[,}]"),
@@ -408,3 +403,16 @@ Promise.all([import("/board-${revision}.js"), import("./${chunk}"), import("./${
     revisedMain: revised(main),
   };
 };
+
+// Rolldown can name the same shared chunk after a different module on each build.
+function findSharedChunk(assets, js) {
+  const pattern = /([\w$]+)\.quietThreadAtom\([\w$]+\)\)\?\.projection\.subagents/;
+  for (const [, chunk] of js.matchAll(/\bfrom["']\.\/([\w-]+\.js)["']/g)) {
+    const deps = fs.readFileSync(path.join(assets, chunk), "utf8");
+    const detail = deps.match(pattern)?.[1];
+    if (detail) return { chunk, deps, detail };
+  }
+  throw Error("T3 Code frontend changed. Check Fleet binding " + pattern);
+}
+
+module.exports.findSharedChunk = findSharedChunk;
